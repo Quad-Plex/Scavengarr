@@ -23,11 +23,11 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 
 Instructions for developers and AI assistants working on Scavengarr. Details live in `docs/`; this file holds the rules that apply to every change.
 
-This is the single instruction file for every coding agent (the AGENTS.md convention); `CLAUDE.md` is a symlink. Claude Code reads `AGENTS.md` automatically when no `CLAUDE.md` exists (v2.1.277 or newer).
+This is the single instruction file for every coding agent (the AGENTS.md convention); Claude Code reads it through the `CLAUDE.md` symlink, local rules through `CLAUDE.local.md`.
 
 ---
 
-## 1. Workflow (IMPORTANT!)
+## 1. Workflow
 
 ### Branches
 - `staging`: development branch (commit here). `main`: production (merge via PR only).
@@ -124,7 +124,7 @@ Invariants:
 
 ---
 
-## 5. Python rules (MUST READ!)
+## 5. Python rules
 
 - `from __future__ import annotations` in every file.
 - Modern typing only: `T | None`, `list[T]`, `dict[K, V]`, `collections.abc.Iterable`; never `Optional`/`List`/`Dict`/`typing.Iterable`. From `typing` import only `Any`, `Protocol`, `Literal`, `TypeVar`, `runtime_checkable`, `cast` and `TYPE_CHECKING` (for imports only annotations need: browser types, or a module that would import back).
@@ -187,7 +187,7 @@ How to set it up and work in it, with the details behind each rule: [`docs/how-t
 - **Checks in a worktree**: run `scripts/worktree_venv.sh` once; everything outside pytest that imports the package runs with `PYTHONPATH=src`, else it runs the main checkout's code and a live proof proves nothing.
 - **Line endings and executable bits**: text files are LF, and directly run scripts are stored as 100755 (`tests/unit/infrastructure/test_repository_files.py`).
 - **Editor and formatter**: extensions come from Open VSX only, type checking is basedpyright in `standard` mode, and pre-commit runs the venv's ruff (`scripts/venv_tool.sh`), pinned in `pyproject.toml` only.
-- **Claude Code hooks and skills**: `.claude/hooks/`, `.claude/skills/` and `.claude/plugins/` are versioned, the rest of `.claude/` is not; run `bash -n` on a changed hook, since a syntax error blocks every Bash command.
+- **Claude Code hooks and skills**: `.claude/hooks/`, `.claude/skills/`, `.claude/plugins/` and `.claude/settings.json` (wires `block-dangerous.sh` and `format-and-lint.sh`; the workbench runs its own guard) are versioned; run `bash -n` on a changed hook, since a syntax error blocks every Bash command.
 - **Production diagnostics**: production is read only through `scripts/prodctl.py`, whose output is masked; probes must not change state, and rebuilds and restarts stay with the user (`docs/how-to/operations.md`).
 - **Code intelligence**: the `basedpyright-lsp` plugin of `.claude/plugins/` and Serena give type diagnostics, definitions and references (`docs/agents/mcp-servers.md`).
 
