@@ -14,13 +14,13 @@ build-backend = "poetry.core.masonry.api"
 [tool.poetry.dependencies]
 python = ">=3.12,<3.15"
 fastapi = ">=0.142.2,<0.166.0"
-uvicorn = "^0.54.0"
+uvicorn = ">=0.54,<0.56"
 patchright = "^1.63"
 structlog = "^26.1.0"
 diskcache = "^5.6.3"
 pydantic-settings = "^2.15.0"
 python-dotenv = "^1.2.4"
-httpx = { version = "^0.28.1", extras = ["http2"] }
+httpx = { version = ">=0.28.1,<0.30.0", extras = ["http2"] }
 redis = "^8.1.0"
 guessit = "^4.4.0"
 pyyaml = "^6.0"
