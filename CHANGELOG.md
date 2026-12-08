@@ -2,6 +2,16 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
+## Unreleased (staging)
+
+Plugins: the `/data` API plugins (megakino_to, movie4k) label a season page's links with their episode, so a Stremio episode request keeps them instead of dropping every result.
+
+### Fixed: megakino_to and movie4k Deliver Their Episodes
+
+- A Stremio episode request returned nothing from either `/data` API plugin: a season page's links carried no episode label (`1x1`) and the result no `season`/`episode` metadata, and the episode filter keeps a season page only through those labels, so it dropped every result (measured: 71 and 69 results dropped, none delivered).
+- `collect_streams()` now labels a stream that names its episode `<season>x<episode> <hoster label>` (through `episode_label()`) and leaves a stream without an `e` unlabelled, so an orphan mirror cannot claim the requested episode; `_build_search_result()` reads the season from the detail's `s` field, records the page's `season` and the episode its labelled links name in the metadata, and takes `release_name` from the stream behind the kept link instead of the page's first stream. A page that names no season on an episode request logs `<plugin>_season_not_named`.
+- Tests: `test_megakino_to.py` (an episode label, a stream without `e` unlabelled, a float `e`, a season request labelling each stream, the filter keeping the result and narrowing it to its episode, another season's page still excluded) and `test_movie4k.py` (a movie page naming no season, an orphan mirror claiming no episode, the same round trip).
+
 ---
 
 ## v0.6.1 - 2026-11-19
