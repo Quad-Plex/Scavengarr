@@ -404,18 +404,27 @@ class TestAniworld:
     def test_series_page_points_to_the_first_episode(self) -> None:
         detail = _detail("aniworld", self._BASE, "detail-attack-on-titan")
         assert detail.first_episode_url == (
-            "https://aniworld.to/anime/stream/attack-on-titan/staffel-1/episode-1"
+            "https://aniworld.to/anime/attack-on-titan/staffel-1/episode-1"
         )
         assert detail.genres[:4] == ["Actiondrama", "Abenteuer", "Action", "Drama"]
 
+    def test_series_page_takes_the_poster_not_the_backdrop(self) -> None:
+        """The hero's first img[data-src] is the wide backdrop; the poster
+        sits under /media/images/channel/."""
+        detail = _detail("aniworld", self._BASE, "detail-attack-on-titan")
+        assert "/media/images/channel/" in detail.cover_url
+        assert detail.cover_url.endswith("attack-on-titan-lw0pjwa9?format=jpg")
+
     def test_series_page_full_description(self) -> None:
-        """The page names its plot in <p class="seri_des" data-full-description>;
-        the parser read div.seri_des only and left the description empty."""
+        """The page names its plot in <p class="series-desc">, its body in
+        [data-desc-body] (the former theme kept it in .seri_des)."""
         detail = _detail("aniworld", self._BASE, "detail-attack-on-titan")
         assert detail.description.startswith("Vor mehreren hundert Jahren")
         assert len(detail.description) > 500
 
     def test_episode_hosters_per_language(self) -> None:
+        """The 2026-12 theme lists the hosters as buttons carrying the
+        play token (the former theme linked /redirect/NNN)."""
         parser = _plugin_module("aniworld")._EpisodePageParser(self._BASE)
         parser.feed(_page("aniworld", "episode-attack-on-titan-s01e01"))
         links = [(h["hoster"], h["language"]) for h in parser.hoster_links]
@@ -424,16 +433,18 @@ class TestAniworld:
             ("doodstream", "German Dub"),
             ("filemoon", "German Dub"),
             ("vidmoly", "German Dub"),
-            ("voe", "English Sub"),
+            ("voe", "German Sub"),
         ]
-        assert parser.hoster_links[0]["link"] == "https://aniworld.to/redirect/3540458"
+        assert parser.hoster_links[0]["link"].startswith("https://aniworld.to/r?t=")
 
     def test_series_page_names_its_seasons(self) -> None:
-        """The navigation of One Piece and Demon Slayer (captured 2026-10-09)."""
+        """The navigation of One Piece and Demon Slayer (captured 2026-12-08;
+        staffel-0, the site's specials, is part of it)."""
         assert _detail("aniworld", self._BASE, "detail-one-piece").seasons == list(
-            range(1, 24)
+            range(0, 24)
         )
         assert _detail("aniworld", self._BASE, "detail-demon-slayer").seasons == [
+            0,
             1,
             2,
             3,
@@ -447,7 +458,7 @@ class TestAniworld:
         return parser.rows
 
     def test_a_long_runners_season_page_numbers_its_rows(self) -> None:
-        """One Piece's staffel-2 (captured 2026-10-09): 16 rows numbered 62 to 77."""
+        """One Piece's staffel-2 (captured 2026-12-08): 16 rows numbered 62 to 77."""
         rows = self._rows(2, "season-one-piece-staffel-2")
 
         assert len(rows) == 16
@@ -462,13 +473,13 @@ class TestAniworld:
         assert rows[-1].episode == 16
 
     def test_a_season_page_without_numbers(self) -> None:
-        """Demon Slayer's staffel-3 (captured 2026-10-09): 11 rows with titles
-        only; the site escapes its titles twice."""
+        """Demon Slayer's staffel-3 (captured 2026-12-08): 11 rows with titles
+        only, the apostrophe no longer HTML-escaped."""
         rows = self._rows(3, "season-demon-slayer-staffel-3")
 
         assert len(rows) == 11
         assert all(row.absolute is None for row in rows)
-        assert rows[0].english == "Someone&#039;s Dream"
+        assert rows[0].english == "Someone's Dream"
         assert rows[1] == EpisodeRow(3, 2, "Yoriichi Typ 0", "Yoriichi Type Zero", None)
 
     def test_locates_on_the_captured_pages(self) -> None:

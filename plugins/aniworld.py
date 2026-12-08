@@ -1,8 +1,9 @@
 """aniworld.to Python plugin for Scavengarr.
 
 Scrapes aniworld.to (German anime streaming site) with:
-- httpx for all requests (server-rendered HTML, AJAX search API)
-- POST /ajax/search with keyword={query} -> JSON array of matches
+- httpx for all requests (server-rendered HTML, JSON search API)
+- GET /api/search/suggest?term={query} -> JSON {shows, episodes, ...}
+  (the site's 2026-12 rebuild replaced the former POST /ajax/search)
 - Detail page scraping for metadata (description, genres, cover image)
 - Episode page scraping for hoster redirect links (VOE, Filemoon, etc.)
 - A Stremio request's episode located on the site's own season pages
@@ -51,39 +52,54 @@ _DOMAINS = ["aniworld.to", "aniworld.cc"]
 # Constants
 # ---------------------------------------------------------------------------
 
-# A series' page; the ajax search also links FAQ pages and episodes
-_SERIES_LINK_RE = re.compile(r"^/anime/stream/[^/]+/?$")
+# A series' page. The search lists ``/anime/<slug>`` (the 2026-12 rebuild;
+# ``/anime/stream/<slug>`` still redirects there), so both forms match while
+# FAQ pages and episode pages do not.
+_SERIES_LINK_RE = re.compile(r"^/anime/(?:stream/)?[^/]+/?$")
 
 # A season's page in the series page's navigation (the episode links of
 # the navigation end in /episode-M)
 _SEASON_HREF_RE = re.compile(r"/staffel-(\d+)/?$")
 
-# A season page's episode rows: the number in the first cell's meta tag,
-# the German title in <strong>, the English one in <span> (One Piece's
-# end in "[Episode 062]", the absolute number)
+# A season page's episode rows (2026-12 rebuild): the number in its own
+# cell, the German title beside the English one (One Piece's end in
+# "[Episode 062]", the absolute number)
 _ROW_SELECTORS = RowSelectors(
-    row="table.seasonEpisodesList tbody tr[data-episode-id]",
-    number="meta[itemprop=episodeNumber]",
-    number_attr="content",
-    german="td.seasonEpisodeTitle strong",
-    english="td.seasonEpisodeTitle span",
+    row="tr.episode-row",
+    number=".episode-number-cell",
+    german=".episode-title-ger",
+    english=".episode-title-eng",
 )
 
-# Language key mapping from aniworld.to data-lang-key attributes.
+# Language key mapping from aniworld.to data-lang-key (before the rebuild)
+# and data-language-id (after it) attributes.
 _LANG_MAP: dict[str, str] = {
     "1": "German Dub",
     "2": "English Sub",
     "3": "German Sub",
 }
 
+# Language key mapping from the episode page's data-track-key attribute:
+# the dub track, the German-subtitled original, the English-subtitled
+# original and the original audio. It is what the labels resolve to anyway,
+# but survives a label rewording.
+_LANG_BY_TRACK: dict[str, str] = {
+    "de": "German Dub",
+    "ja+de": "German Sub",
+    "ja+en": "English Sub",
+    "ja": "Original",
+}
+
 
 def _apostrophe_free_query(query: str) -> str | None:
     """The longest run of words in *query* that has no apostrophe.
 
-    aniworld's AJAX search answers an empty body for any keyword that
-    contains an apostrophe ("JoJo's Bizarre Adventure", "Grey's
-    Anatomy"), so the plugin would search nothing. The site matches a
-    contiguous part of the title, so "Bizarre Adventure" finds the same
+    The former ``/ajax/search`` answered an empty body for any keyword that
+    contains an apostrophe ("JoJo's Bizarre Adventure", "Grey's Anatomy"),
+    so the plugin searched nothing; the 2026-12 ``/api/search/suggest``
+    answers such terms ("JoJo's Bizarre Adventure (2012)"), and the variant
+    stays as a fallback for the old domain or a regression. The site matches
+    a contiguous part of the title, so "Bizarre Adventure" finds the same
     series. ``None`` when the query has no apostrophe or every word of
     it has one.
     """
@@ -111,12 +127,16 @@ class _DetailPageParser:
     """Parse aniworld.to anime detail page (selectolax).
 
     Extracts:
-    - Description from ``.seri_des`` (via ``data-full-description``; a
-      ``<p>`` in the current theme, a ``<div>`` before)
-    - Genres from ``.genres ul li a`` elements
-    - Cover image URL from the first ``img[data-src]`` (``.seriesCoverBox``)
-    - First episode URL from ``table.seasonEpisodesList tbody tr td a``
+    - Description from ``[data-desc-body]`` in ``p.series-desc`` (the
+      text the page shows; a ``p.series-desc`` without one carries it)
+    - Genres from ``a.series-genre-tag`` elements
+    - Cover image URL from the hero's first ``img[data-src]`` under
+      ``/media/images/channel/`` (the poster; the backdrop is ``og:image``)
+    - First episode URL from ``a.series-play-btn``
     - The season numbers from the navigation's ``/staffel-N`` links
+
+    The 2026-12 rebuild replaced the former theme's ``.seri_des``,
+    ``div.genres ul li a``, ``.seriesCoverBox`` and ``table.seasonEpisodesList``.
     """
 
     def __init__(self, base_url: str) -> None:
@@ -130,29 +150,58 @@ class _DetailPageParser:
 
     def feed(self, html: str) -> None:
         tree = LexborHTMLParser(html)
-        for node in tree.css(".seri_des"):
-            # A full description wins (the last one); else the first
-            # non-empty text of a .seri_des element
-            full_desc = node.attributes.get("data-full-description") or ""
-            if full_desc:
-                self.description = full_desc.strip()
-            if not self.description:
-                self.description = node.text().strip()
-        for link in tree.css("div.genres ul li a"):
-            genre = link.text().strip()
-            if genre:
-                self.genres.append(genre)
-        for img in tree.css("img[data-src]"):
-            data_src = img.attributes.get("data-src") or ""
-            if data_src:
-                self.cover_url = urljoin(self._base_url, data_src)
-                break
-        for link in tree.css("table.seasonEpisodesList tbody tr a[href]"):
-            href = link.attributes.get("href") or ""
-            if "/staffel-" in href and "/episode-" in href:
-                self.first_episode_url = urljoin(self._base_url, href)
-                break
+        self.description = _description(tree)
+        self.genres = [
+            link.text().strip()
+            for link in tree.css("a.series-genre-tag")
+            if link.text().strip()
+        ]
+        self.cover_url = _first_attr(
+            tree, "img[data-src]", "data-src", self._base_url, "/media/images/channel/"
+        )
+        self.first_episode_url = _first_attr(
+            tree,
+            "a.series-play-btn",
+            "href",
+            self._base_url,
+            ("/staffel-", "/episode-"),
+        )
         self.seasons = _season_numbers(tree)
+
+
+def _description(tree: LexborHTMLParser) -> str:
+    """The series description: the text of ``[data-desc-body]`` inside
+    ``p.series-desc``, which excludes the "mehr" toggle and the trailing
+    credits; a paragraph without the body span (the former theme's
+    ``.seri_des``, or the new one before its script fills the span) carries
+    its own text, toggle included."""
+    for node in tree.css("[data-desc-body]"):
+        text = node.text().strip()
+        if text:
+            return text
+    for node in tree.css("p.series-desc"):
+        text = node.text().strip()
+        if text:
+            return text
+    return ""
+
+
+def _first_attr(
+    tree: LexborHTMLParser,
+    selector: str,
+    attribute: str,
+    base_url: str,
+    contains: str | tuple[str, ...],
+) -> str:
+    """The absolute URL in the *attribute* of the first *selector* element
+    whose value has every part of *contains* (the cover under the channel
+    path, the first episode of a ``/staffel-N/episode-M`` link)."""
+    parts = (contains,) if isinstance(contains, str) else contains
+    for node in tree.css(selector):
+        value = node.attributes.get(attribute) or ""
+        if all(part in value for part in parts):
+            return urljoin(base_url, value)
+    return ""
 
 
 def _season_numbers(tree: LexborHTMLParser) -> list[int]:
@@ -168,14 +217,22 @@ def _season_numbers(tree: LexborHTMLParser) -> list[int]:
 class _EpisodePageParser:
     """Parse aniworld.to episode page for hoster links (selectolax).
 
-    Extracts hoster redirect links from::
+    Extracts hoster links from the 2026-12 theme's hoster buttons::
 
-        <li data-lang-key="1" data-link-id="123"
-            data-link-target="/redirect/123">
-          <div class="watchEpisode">
-            <a ...><h4>VOE</h4></a>
-          </div>
+        <li class="hb-host-li" data-track-key="de" data-hb-link-id="123">
+          <button class="hb-item hb-host-item"
+                  data-play-url="/r?t=..."
+                  data-provider-name="VOE"
+                  data-language-label="Deutsch · Synchron"
+                  data-language-id="1"
+                  data-track-key="de">
+            <span class="hb-item__text">VOE</span>
+          </button>
         </li>
+
+    The former theme's ``li[data-lang-key][data-link-target]`` (a
+    ``/redirect/NNN`` link named by an ``<h4>``) is kept as a fallback for
+    a domain that still serves the old markup.
     """
 
     def __init__(self, base_url: str) -> None:
@@ -184,6 +241,28 @@ class _EpisodePageParser:
 
     def feed(self, html: str) -> None:
         tree = LexborHTMLParser(html)
+        for button in tree.css("button[data-play-url]"):
+            play_url = button.attributes.get("data-play-url") or ""
+            hoster_name = button.attributes.get("data-provider-name") or ""
+            if not hoster_name:
+                label = button.css_first(".hb-item__text")
+                hoster_name = label.text().strip() if label is not None else ""
+            if not play_url or not hoster_name:
+                continue
+            track = button.attributes.get("data-track-key") or ""
+            lang_key = button.attributes.get("data-language-id") or ""
+            # An unknown track stays unknown rather than leaking the site's
+            # own label ("Deutsch · Synchron") into the app's vocabulary
+            language = _LANG_BY_TRACK.get(track) or _LANG_MAP.get(lang_key) or ""
+            self.hoster_links.append(
+                {
+                    "hoster": hoster_name.lower(),
+                    "link": urljoin(self._base_url, play_url),
+                    "language": language,
+                }
+            )
+        if self.hoster_links:
+            return
         for li in tree.css("li[data-lang-key][data-link-target]"):
             lang_key = li.attributes.get("data-lang-key") or ""
             redirect = li.attributes.get("data-link-target") or ""
@@ -219,46 +298,46 @@ class AniworldPlugin(HttpxPluginBase):
     # (the Staffeln are the site's own, not IMDb's seasons)
     locates_episodes = True
 
-    async def _ajax_search(self, query: str) -> list[dict[str, str]]:
-        """Search via POST /ajax/search endpoint.
+    async def _suggest_search(self, query: str) -> list[dict[str, str]]:
+        """Search via the site's JSON suggest API.
 
-        Returns JSON array of {title, description, link} dicts. A failure of
-        the site raises (a timeout, no domain answering), so the plugin record
-        counts it.
+        ``GET /api/search/suggest?term=`` answers
+        ``{"shows": [{"name", "url", "year", "poster"}], "episodes": [...]}``;
+        the plugin keeps the shows as {title, description, link} dicts. A
+        failure of the site raises (a timeout, no domain answering), so the
+        plugin record counts it.
         """
         body = await self._fetch_search_page(
-            "/ajax/search",
-            method="POST",
-            context="ajax_search",
-            data={"keyword": query},
-            headers={"X-Requested-With": "XMLHttpRequest"},
+            "/api/search/suggest",
+            params={"term": query},
+            context="search_api",
         )
         if body is None or not body.strip():
-            # A search without hits is answered with an empty body
             return []
 
         try:
             data = json.loads(body)
         except ValueError:
-            self._log.warning("aniworld_invalid_json", context="ajax_search")
+            self._log.warning("aniworld_invalid_json", context="search_api")
             return []
-        if not isinstance(data, list):
+        shows = data.get("shows") if isinstance(data, dict) else None
+        if not isinstance(shows, list):
             return []
 
         results: list[dict[str, str]] = []
-        for item in data:
+        for item in shows:
             if not isinstance(item, dict):
                 continue
-            title = item.get("title", "")
-            link = item.get("link", "")
-            description = item.get("description", "")
-            # The search also lists FAQ pages and episodes
+            # "name"/"url" now; "title"/"link" were the old search's keys
+            title = item.get("name") or item.get("title") or ""
+            link = item.get("url") or item.get("link") or ""
+            year = item.get("year")
             if title and _SERIES_LINK_RE.match(link):
                 results.append(
                     {
                         "title": _strip_html_tags(title),
                         "link": link,
-                        "description": _strip_html_tags(description),
+                        "description": str(year) if year else "",
                     }
                 )
 
@@ -275,14 +354,17 @@ class AniworldPlugin(HttpxPluginBase):
         season: int | None = None,
         episode: int | None = None,
         episode_ref: EpisodeRef | None = None,
+        *,
+        sem: asyncio.Semaphore | None = None,
     ) -> SearchResult | None:
         """Scrape anime detail page and episode for hoster links.
 
         With *episode_ref* the episode page is the row the reference
         locates on the site's season pages (none located: no result).
         When *season* alone is given the plugin navigates directly to
-        ``/anime/stream/{slug}/staffel-{season}/episode-{episode or 1}``
+        ``{series}/staffel-{season}/episode-{episode or 1}``
         instead of scraping the first episode on the detail page.
+        *sem* bounds the link-out resolution as well as the page fetches.
         """
         detail_url = item["link"]
         if not detail_url.startswith("http"):
@@ -306,7 +388,7 @@ class AniworldPlugin(HttpxPluginBase):
         if page is None:
             return None
         ep_url, placement = page
-        hoster_links = await self._scrape_episode(ep_url)
+        hoster_links = await self._scrape_episode(ep_url, sem=sem)
         if not hoster_links:
             self._log.debug("aniworld_no_hosters", url=detail_url)
             return None
@@ -369,8 +451,8 @@ class AniworldPlugin(HttpxPluginBase):
                 },
             )
         if season is not None:
-            # Episode pages live below the detail page
-            # (/anime/stream/<slug>/staffel-N/episode-M)
+            # Episode pages live below the series page
+            # ({series}/staffel-N/episode-M)
             return (
                 f"{series}/staffel-{season}/episode-{episode or 1}",
                 {"season": season, "episode": episode or 1},
@@ -395,7 +477,9 @@ class AniworldPlugin(HttpxPluginBase):
         index = await episode_index(
             cache=self._cache,
             key=f"aniworld:episodes:v1:{slug}",
-            seasons=seasons or [1],
+            # staffel-0 is the site's specials; a nav that lists only that
+            # is a single-season series whose table is staffel-1
+            seasons=[number for number in seasons if number >= 1] or [1],
             season_url=lambda number: f"{series_url}/staffel-{number}",
             fetch_html=self._season_html,
             selectors=_ROW_SELECTORS,
@@ -427,14 +511,25 @@ class AniworldPlugin(HttpxPluginBase):
         resp = await self._safe_fetch(url, context="season_page")
         return resp.text if resp is not None else None
 
-    async def _scrape_episode(self, url: str) -> list[dict[str, str]]:
-        """Scrape an episode page for hoster redirect links."""
+    async def _scrape_episode(
+        self, url: str, *, sem: asyncio.Semaphore | None = None
+    ) -> list[dict[str, str]]:
+        """Scrape an episode page for hoster links.
+
+        Each link is the site's own ``/r?t=`` token, which answers a 302 to
+        the hoster. The site redirects a token only to a client that holds
+        the session and opens it from the episode page, so the base's
+        ``_resolve_own_links()`` follows them here, with the client that just
+        read that page, and the hoster URL is what the result carries. A token
+        that does not resolve is dropped: a link the resolvers and the
+        validator cannot follow would only reach the player as a dead one.
+        """
         resp = await self._safe_fetch(url, context="episode_page")
         if resp is None:
             return []
 
         parser = await parse_page(_EpisodePageParser(self.base_url), resp.text)
-        return parser.hoster_links
+        return await self._resolve_own_links(parser.hoster_links, sem=sem, referer=url)
 
     async def _scrape_all_details(
         self,
@@ -442,14 +537,20 @@ class AniworldPlugin(HttpxPluginBase):
         season: int | None = None,
         episode: int | None = None,
         episode_ref: EpisodeRef | None = None,
+        *,
+        sem: asyncio.Semaphore | None = None,
     ) -> list[SearchResult]:
         """Scrape detail pages with bounded concurrency."""
-        sem = self._new_semaphore()
+        bound = sem or self._new_semaphore()
 
         async def _bounded(item: dict[str, str]) -> SearchResult | None:
-            async with sem:
+            async with bound:
                 return await self._scrape_detail(
-                    item, season=season, episode=episode, episode_ref=episode_ref
+                    item,
+                    season=season,
+                    episode=episode,
+                    episode_ref=episode_ref,
+                    sem=bound,
                 )
 
         gathered = await asyncio.gather(
@@ -489,13 +590,14 @@ class AniworldPlugin(HttpxPluginBase):
         await self._ensure_client()
         await self._verify_domain()
 
-        items = await self._ajax_search(query)
+        items = await self._suggest_search(query)
         if not items:
-            # aniworld answers an empty body for any keyword with an
-            # apostrophe; a quote-free part of the title still finds it
+            # A search that finds nothing may still be the apostrophe the
+            # old endpoint refused; a quote-free part of the title finds
+            # the same series
             variant = _apostrophe_free_query(query)
             if variant is not None:
-                items = await self._ajax_search(variant)
+                items = await self._suggest_search(variant)
         all_items = relevant_hits(
             items,
             query,
@@ -505,13 +607,18 @@ class AniworldPlugin(HttpxPluginBase):
         if not all_items:
             return []
 
+        sem = self._new_semaphore()
         return await self._scrape_all_details(
-            all_items, season=season, episode=episode, episode_ref=episode_ref
+            all_items,
+            season=season,
+            episode=episode,
+            episode_ref=episode_ref,
+            sem=sem,
         )
 
 
 def _strip_html_tags(text: str) -> str:
-    """Remove HTML tags from a string (e.g. <em> from AJAX results)."""
+    """Remove HTML tags from a string (e.g. <em> from search results)."""
     return LexborHTMLParser(text).text().strip()
 
 

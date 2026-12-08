@@ -572,13 +572,13 @@ def _aniworld() -> Any:
 class TestSiteIndex:
     async def test_the_first_relevant_hit_and_its_season_pages(self) -> None:
         plugin = _aniworld()
-        plugin._ajax_search = AsyncMock(
+        plugin._suggest_search = AsyncMock(
             return_value=[
                 {
                     "title": "One Piece Film: Red",
-                    "link": "/anime/stream/one-piece-film",
+                    "link": "/anime/one-piece-film",
                 },
-                {"title": "One Piece", "link": "/anime/stream/one-piece"},
+                {"title": "One Piece", "link": "/anime/one-piece"},
             ]
         )
         plugin._safe_fetch = AsyncMock(
@@ -595,13 +595,14 @@ class TestSiteIndex:
         slug, name, hits, rows = found
         # The exact hit, as the plugin takes it (the film is another title)
         assert (slug, name, hits) == ("one-piece", "One Piece", ["One Piece"])
-        # Each of the 23 season pages once
+        # Each regular season page once: staffel 1-23 (staffel-0, the
+        # specials, is not part of the index)
         assert plugin._season_html.await_count == 23
         assert (len(rows), rows[0].absolute, rows[-1].absolute) == (16, 62, 77)
 
     async def test_a_slug_skips_the_search(self) -> None:
         plugin = _aniworld()
-        plugin._ajax_search = AsyncMock()
+        plugin._suggest_search = AsyncMock()
         plugin._safe_fetch = AsyncMock(
             return_value=MagicMock(text=_page("detail-one-piece.html.gz"))
         )
@@ -610,14 +611,14 @@ class TestSiteIndex:
         assert found is not None
         # The page's heading names the series
         assert found[:3] == ("one-piece", "One Piece", [])
-        plugin._ajax_search.assert_not_awaited()
+        plugin._suggest_search.assert_not_awaited()
         assert plugin._safe_fetch.await_args.args[0] == (
-            "https://aniworld.to/anime/stream/one-piece"
+            "https://aniworld.to/anime/one-piece"
         )
 
     async def test_a_search_without_hits_gives_no_index(self) -> None:
         plugin = _aniworld()
-        plugin._ajax_search = AsyncMock(return_value=[])
+        plugin._suggest_search = AsyncMock(return_value=[])
         assert await _mod.site_index(plugin, "Digimon Adventure") is None
 
 

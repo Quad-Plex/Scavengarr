@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 from pathlib import Path
 from types import ModuleType
@@ -46,69 +47,82 @@ def _make_plugin() -> object:
 
 _DETAIL_HTML = """\
 <html><body>
-<div class="seriesCoverBox">
-  <img data-src="/public/img/covers/naruto.jpg" alt="Naruto">
+<div class="series-hero">
+  <img data-src="/media/images/channel/desktop/naruto.jpg" alt="Naruto">
 </div>
 
-<div class="seri_des"
- data-full-description="Naruto is a young ninja who seeks recognition.">
-  <p>Naruto is a young ninja...</p>
-</div>
+<p class="series-desc" data-desc-text="">
+  <span data-desc-body="">Naruto is a young ninja who seeks recognition.</span>
+  <span class="series-desc__more">mehr</span>
+</p>
 
-<div class="genres">
-  <ul>
-    <li><a href="/genre/action">Action</a></li>
-    <li><a href="/genre/adventure">Adventure</a></li>
-    <li><a href="/genre/comedy">Comedy</a></li>
-  </ul>
-</div>
+<a class="series-play-btn" href="/anime/naruto/staffel-1/episode-1">
+  Folge 1 ansehen
+</a>
 
-<table class="seasonEpisodesList">
-  <tbody>
-    <tr>
-      <td>
-        <a href="/anime/stream/naruto/staffel-1/episode-1">Episode 1</a>
-      </td>
-    </tr>
-    <tr>
-      <td>
-        <a href="/anime/stream/naruto/staffel-1/episode-2">Episode 2</a>
-      </td>
-    </tr>
-  </tbody>
-</table>
+<a class="series-genre-tag" href="/genre/action">Action</a>
+<a class="series-genre-tag" href="/genre/adventure">Adventure</a>
+<a class="series-genre-tag" href="/genre/comedy">Comedy</a>
+
+<a href="/anime/naruto/staffel-1">Staffel 1</a>
+<a href="/anime/naruto/staffel-2">Staffel 2</a>
 </body></html>
 """
 
 _DETAIL_HTML_NO_DATA_ATTR = """\
 <html><body>
-<div class="seri_des">
+<p class="series-desc">
   Inline description text here.
-</div>
+</p>
 </body></html>
 """
 
 _EPISODE_HTML = """\
 <html><body>
+<ul>
+  <li class="hb-host-li" data-track-key="de">
+    <button type="button" class="hb-item hb-host-item"
+            data-play-url="/r?t=100" data-provider-name="VOE"
+            data-language-label="Deutsch · Synchron" data-language-id="1"
+            data-track-key="de">
+      <span class="hb-item__text">VOE</span>
+    </button>
+  </li>
+  <li class="hb-host-li" data-track-key="ja+en">
+    <button type="button" class="hb-item hb-host-item"
+            data-play-url="/r?t=101" data-provider-name="Filemoon"
+            data-language-label="Englisch · Untertitel" data-language-id="1"
+            data-track-key="ja+en">
+      <span class="hb-item__text">Filemoon</span>
+    </button>
+  </li>
+  <li class="hb-host-li" data-track-key="de">
+    <button type="button" class="hb-item hb-host-item"
+            data-play-url="/r?t=102" data-provider-name="Vidmoly"
+            data-language-label="Deutsch · Synchron" data-language-id="1"
+            data-track-key="de">
+      <span class="hb-item__text">Vidmoly</span>
+    </button>
+  </li>
+  <li class="hb-host-li" data-track-key="ja+de">
+    <button type="button" class="hb-item hb-host-item"
+            data-play-url="/r?t=103" data-provider-name="Doodstream"
+            data-language-label="Deutsch · Untertitel" data-language-id="3"
+            data-track-key="ja+de">
+      <span class="hb-item__text">Doodstream</span>
+    </button>
+  </li>
+</ul>
+</body></html>
+"""
+
+# The former theme's hoster markup, which the parser still reads
+_EPISODE_HTML_BEFORE_2026_12 = """\
+<html><body>
 <ul class="hosterSiteVideo">
   <li data-lang-key="1" data-link-id="100" data-link-target="/redirect/100">
     <div class="watchEpisode">
       <a href="#"><h4>VOE</h4></a>
-    </div>
-  </li>
-  <li data-lang-key="2" data-link-id="101" data-link-target="/redirect/101">
-    <div class="watchEpisode">
-      <a href="#"><h4>Filemoon</h4></a>
-    </div>
-  </li>
-  <li data-lang-key="1" data-link-id="102" data-link-target="/redirect/102">
-    <div class="watchEpisode">
-      <a href="#"><h4>Vidmoly</h4></a>
-    </div>
-  </li>
-  <li data-lang-key="3" data-link-id="103" data-link-target="/redirect/103">
-    <div class="watchEpisode">
-      <a href="#"><h4>Doodstream</h4></a>
     </div>
   </li>
 </ul>
@@ -117,24 +131,24 @@ _EPISODE_HTML = """\
 
 _AJAX_SEARCH_RESPONSE = [
     {
-        "title": "<em>Naruto</em>",
-        "description": "A <em>ninja</em> story",
-        "link": "/anime/stream/naruto",
+        "name": "<em>Naruto</em>",
+        "url": "/anime/naruto",
+        "year": 2002,
     },
     {
-        "title": "<em>Naruto</em> Shippuuden",
-        "description": "Continuation of <em>Naruto</em>",
-        "link": "/anime/stream/naruto-shippuuden",
+        "name": "<em>Naruto</em> Shippuuden",
+        "url": "/anime/naruto-shippuuden",
+        "year": 2007,
     },
 ]
 
-# The site answers an empty body for a keyword with an apostrophe; this is
-# what the quote-free fallback query returns.
+# The former /ajax/search answered an empty body for a keyword with an
+# apostrophe; the suggest API answers it, and the quote-free fallback stays.
 _AJAX_JOJO_RESPONSE = [
     {
-        "title": "<em>JoJo</em>&#039;s Bizarre Adventure (2012)",
-        "description": "Jonathan <em>JoJo</em> Joestar...",
-        "link": "/anime/stream/jojos-bizarre-adventure",
+        "name": "<em>JoJo</em>&#039;s Bizarre Adventure (2012)",
+        "url": "/anime/jojos-bizarre-adventure",
+        "year": 2012,
     },
 ]
 
@@ -182,14 +196,17 @@ class TestDetailPageParser:
     def test_cover_url(self) -> None:
         parser = _DetailPageParser("https://aniworld.to")
         parser.feed(_DETAIL_HTML)
-        assert parser.cover_url == "https://aniworld.to/public/img/covers/naruto.jpg"
+        assert (
+            parser.cover_url
+            == "https://aniworld.to/media/images/channel/desktop/naruto.jpg"
+        )
 
     def test_first_episode_url(self) -> None:
         parser = _DetailPageParser("https://aniworld.to")
         parser.feed(_DETAIL_HTML)
         assert (
             parser.first_episode_url
-            == "https://aniworld.to/anime/stream/naruto/staffel-1/episode-1"
+            == "https://aniworld.to/anime/naruto/staffel-1/episode-1"
         )
 
     def test_no_episode_table(self) -> None:
@@ -225,13 +242,14 @@ class TestEpisodePageParser:
         parser.feed(_EPISODE_HTML)
         links = [h["link"] for h in parser.hoster_links]
         assert links == [
-            "https://aniworld.to/redirect/100",
-            "https://aniworld.to/redirect/101",
-            "https://aniworld.to/redirect/102",
-            "https://aniworld.to/redirect/103",
+            "https://aniworld.to/r?t=100",
+            "https://aniworld.to/r?t=101",
+            "https://aniworld.to/r?t=102",
+            "https://aniworld.to/r?t=103",
         ]
 
     def test_language_labels(self) -> None:
+        """The track decides; Filemoon's data-language-id says the opposite."""
         parser = _EpisodePageParser("https://aniworld.to")
         parser.feed(_EPISODE_HTML)
         langs = [h["language"] for h in parser.hoster_links]
@@ -242,22 +260,50 @@ class TestEpisodePageParser:
             "German Sub",
         ]
 
+    def test_an_unknown_track_and_id_stays_empty(self) -> None:
+        """The site's own label ("Deutsch · Synchron") is not the app's
+        vocabulary, so an unknown track gives no language rather than it."""
+        html = """
+        <ul>
+          <li class="hb-host-li">
+            <button data-play-url="/r?t=1" data-provider-name="VOE"
+                    data-language-label="Deutsch · Synchron"
+                    data-language-id="9" data-track-key="xx"></button>
+          </li>
+        </ul>
+        """
+        parser = _EpisodePageParser("https://aniworld.to")
+        parser.feed(html)
+        assert [h["language"] for h in parser.hoster_links] == [""]
+
     def test_empty_page(self) -> None:
         parser = _EpisodePageParser("https://aniworld.to")
         parser.feed("<html><body></body></html>")
         assert parser.hoster_links == []
 
-    def test_li_without_lang_key_skipped(self) -> None:
+    def test_a_button_without_a_play_url_is_skipped(self) -> None:
         html = """
         <ul>
-          <li data-link-target="/redirect/999">
-            <h4>NoLang</h4>
+          <li class="hb-host-li">
+            <button data-provider-name="NoLink">NoLink</button>
           </li>
         </ul>
         """
         parser = _EpisodePageParser("https://aniworld.to")
         parser.feed(html)
         assert parser.hoster_links == []
+
+    def test_the_former_themes_markup_still_parses(self) -> None:
+        """A mirror still on the pre-2026-12 theme keeps working."""
+        parser = _EpisodePageParser("https://aniworld.to")
+        parser.feed(_EPISODE_HTML_BEFORE_2026_12)
+        assert parser.hoster_links == [
+            {
+                "hoster": "voe",
+                "link": "https://aniworld.to/redirect/100",
+                "language": "German Dub",
+            }
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -286,15 +332,23 @@ class TestStripHtmlTags:
 # ---------------------------------------------------------------------------
 
 
+def _captured(name: str) -> str:
+    """An answer captured from the live site (``tests/fixtures/html/aniworld``)."""
+    path = Path(__file__).resolve().parents[2] / "fixtures" / "html" / "aniworld" / name
+    return gzip.decompress(path.read_bytes()).decode()
+
+
 def _make_mock_response(
     status_code: int = 200,
     json_data: object = None,
     text: str = "",
+    headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     """Create a mock httpx.Response."""
     resp = httpx.Response(
         status_code=status_code,
         request=httpx.Request("GET", "https://aniworld.to"),
+        headers=headers or {},
     )
     if json_data is not None:
         import json
@@ -307,23 +361,52 @@ def _make_mock_response(
     return resp
 
 
+def _play_token_response(hoster: str | None) -> httpx.Response:
+    """What the site answers for a ``/r?t=<token>``: a 302 to *hoster*, or a
+    403 when the token is turned away."""
+    if hoster is None:
+        return _make_mock_response(status_code=403)
+    resp = _make_mock_response(status_code=302)
+    resp.headers["location"] = hoster
+    return resp
+
+
+def _site_client(
+    shows: object = None,
+    *,
+    detail: str = _DETAIL_HTML,
+    episode: str = _EPISODE_HTML,
+    hoster: str = "https://voe.sx/e/{token}",
+) -> AsyncMock:
+    """A mocked client serving the suggest API, detail and episode pages and
+    the play tokens (``hoster`` is the target's URL, ``{token}`` its token;
+    an empty string makes the site refuse the token)."""
+    search_resp = _make_mock_response(json_data={"shows": shows or []})
+    detail_resp = _make_mock_response(text=detail)
+    episode_resp = _make_mock_response(text=episode)
+
+    def _route_get(url, **_kw):
+        target = str(url)
+        if "api/search/suggest" in target:
+            return search_resp
+        if "/r?t=" in target:
+            token = target.rsplit("=", 1)[-1]
+            host = hoster.format(token=token) if hoster else None
+            return _play_token_response(host)
+        if "/episode-" in target:
+            return episode_resp
+        return detail_resp
+
+    client = AsyncMock(spec=httpx.AsyncClient)
+    client.get = AsyncMock(side_effect=_route_get)
+    return client
+
+
 class TestSearch:
     async def test_search_returns_results(self) -> None:
         plugin = _make_plugin()
         plugin._domain_verified = True
-
-        search_resp = _make_mock_response(json_data=_AJAX_SEARCH_RESPONSE)
-        detail_resp = _make_mock_response(text=_DETAIL_HTML)
-        episode_resp = _make_mock_response(text=_EPISODE_HTML)
-
-        def _route_get(url, **_kw):
-            if "/staffel-" in str(url) and "/episode-" in str(url):
-                return episode_resp
-            return detail_resp
-
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=search_resp)
-        mock_client.get = AsyncMock(side_effect=_route_get)
+        mock_client = _site_client(_AJAX_SEARCH_RESPONSE)
         plugin._client = mock_client
 
         results = await plugin.search("naruto")
@@ -331,7 +414,7 @@ class TestSearch:
         assert len(results) == 2
         assert results[0].title == "Naruto"
         assert results[0].category == 5070
-        assert "redirect/100" in results[0].download_link
+        assert results[0].download_link == "https://voe.sx/e/100"
         assert len(results[0].download_links) == 4
         assert results[0].download_links[0]["hoster"] == "voe"
         expected_desc = "Naruto is a young ninja who seeks recognition."
@@ -340,31 +423,53 @@ class TestSearch:
         assert "season" not in results[0].metadata
         assert "episode" not in results[0].metadata
 
+    async def test_the_captured_suggest_answer_parses(self) -> None:
+        """A captured answer of the live API (One Piece, 2026-12-08): the
+        episodes, people and genres it also lists stay out."""
+        plugin = _make_plugin()
+        plugin._fetch_search_page = AsyncMock(
+            return_value=_captured("search-one-piece.json.gz")
+        )
+
+        hits = await plugin._suggest_search("One Piece")
+
+        assert [hit["link"] for hit in hits] == [
+            "/anime/one-piece",
+            "/anime/one-piece-2025",
+            "/anime/one-piece-log-fish-man-island-saga",
+        ]
+        assert [hit["description"] for hit in hits] == ["1999", "1999", "2024"]
+        assert hits[0]["title"] == "One Piece"
+
+    async def test_the_suggest_api_is_asked_for_the_query(self) -> None:
+        """The 2026-12 search is GET /api/search/suggest?term=; the former
+        one POSTed a keyword form field to /ajax/search."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        mock_client = _site_client([])
+        plugin._client = mock_client
+
+        await plugin.search("naruto")
+
+        call = mock_client.get.call_args_list[0]
+        assert str(call.args[0]).endswith("/api/search/suggest")
+        assert call.kwargs["params"] == {"term": "naruto"}
+
     @pytest.mark.parametrize(
         ("season", "episode", "expected"),
         [
-            (2, 3, "https://aniworld.to/anime/stream/naruto/staffel-2/episode-3"),
+            (2, 3, "https://aniworld.to/anime/naruto/staffel-2/episode-3"),
             # a season without episode starts at that season's first episode
-            (2, None, "https://aniworld.to/anime/stream/naruto/staffel-2/episode-1"),
+            (2, None, "https://aniworld.to/anime/naruto/staffel-2/episode-1"),
         ],
     )
-    async def test_episode_url_keeps_stream_path(
+    async def test_episode_url_is_built_from_the_hit(
         self, season: int, episode: int | None, expected: str
     ) -> None:
-        """Episode pages live under /anime/stream/<slug>/ like the detail page."""
+        """Episode pages live below the series page the hit links."""
         plugin = _make_plugin()
         plugin._domain_verified = True
-        detail_resp = _make_mock_response(text=_DETAIL_HTML)
-        episode_resp = _make_mock_response(text=_EPISODE_HTML)
-
-        def _route_get(url, **_kw):
-            return episode_resp if "/episode-" in str(url) else detail_resp
-
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(
-            return_value=_make_mock_response(json_data=_AJAX_SEARCH_RESPONSE)
-        )
-        mock_client.get = AsyncMock(side_effect=_route_get)
+        mock_client = _site_client(_AJAX_SEARCH_RESPONSE)
         plugin._client = mock_client
 
         results = await plugin.search("naruto", season=season, episode=episode)
@@ -374,6 +479,18 @@ class TestSearch:
         # the episode fetched, for the Stremio episode filter
         assert results[0].metadata["season"] == season
         assert results[0].metadata["episode"] == (episode or 1)
+
+    async def test_a_hit_on_the_former_stream_path_is_taken(self) -> None:
+        """A mirror still linking /anime/stream/<slug> is the same series."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        legacy = [{"name": "Naruto", "url": "/anime/stream/naruto"}]
+        mock_client = _site_client(legacy)
+        plugin._client = mock_client
+
+        results = await plugin.search("naruto")
+
+        assert len(results) == 1
 
     async def test_search_empty_query_returns_empty(self) -> None:
         plugin = _make_plugin()
@@ -394,21 +511,7 @@ class TestSearch:
     async def test_search_anime_category_allowed(self) -> None:
         plugin = _make_plugin()
         plugin._domain_verified = True
-
-        search_resp = _make_mock_response(json_data=_AJAX_SEARCH_RESPONSE[:1])
-        detail_resp = _make_mock_response(text=_DETAIL_HTML)
-        episode_resp = _make_mock_response(text=_EPISODE_HTML)
-
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=search_resp)
-        mock_client.get = AsyncMock(
-            side_effect=lambda url, **kw: (
-                episode_resp
-                if "/staffel-" in str(url) and "/episode-" in str(url)
-                else detail_resp
-            )
-        )
-        plugin._client = mock_client
+        plugin._client = _site_client(_AJAX_SEARCH_RESPONSE[:1])
 
         results = await plugin.search("naruto", category=5070)
         assert len(results) == 1
@@ -417,21 +520,7 @@ class TestSearch:
         """Parent category 5000 (any TV) must include anime (5070)."""
         plugin = _make_plugin()
         plugin._domain_verified = True
-
-        search_resp = _make_mock_response(json_data=_AJAX_SEARCH_RESPONSE[:1])
-        detail_resp = _make_mock_response(text=_DETAIL_HTML)
-        episode_resp = _make_mock_response(text=_EPISODE_HTML)
-
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=search_resp)
-        mock_client.get = AsyncMock(
-            side_effect=lambda url, **kw: (
-                episode_resp
-                if "/staffel-" in str(url) and "/episode-" in str(url)
-                else detail_resp
-            )
-        )
-        plugin._client = mock_client
+        plugin._client = _site_client(_AJAX_SEARCH_RESPONSE[:1])
 
         results = await plugin.search("naruto", category=5000)
         assert len(results) == 1
@@ -439,11 +528,7 @@ class TestSearch:
     async def test_search_no_results(self) -> None:
         plugin = _make_plugin()
         plugin._domain_verified = True
-
-        search_resp = _make_mock_response(json_data=[])
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=search_resp)
-        plugin._client = mock_client
+        plugin._client = _site_client([])
 
         results = await plugin.search("nonexistent_anime_xyz")
         assert results == []
@@ -451,76 +536,63 @@ class TestSearch:
     async def test_search_detail_without_hosters_skipped(self) -> None:
         plugin = _make_plugin()
         plugin._domain_verified = True
-
-        search_resp = _make_mock_response(json_data=_AJAX_SEARCH_RESPONSE[:1])
-        # Detail page with no episode table → no first_episode_url
-        detail_resp = _make_mock_response(text="<html><body>No table</body></html>")
-
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=search_resp)
-        mock_client.get = AsyncMock(return_value=detail_resp)
-        plugin._client = mock_client
+        # Detail page with no play button → no first_episode_url
+        plugin._client = _site_client(
+            _AJAX_SEARCH_RESPONSE[:1], detail="<html><body>No table</body></html>"
+        )
 
         results = await plugin.search("naruto")
         assert results == []
 
-    @staticmethod
-    def _plugin_answering(
-        answer: list[dict[str, str]],
-    ) -> tuple[Any, AsyncMock]:
-        """Plugin whose ajax search returns *answer*, and its mock client."""
-        plugin: Any = _make_plugin()
-        plugin._domain_verified = True
-        detail_resp = _make_mock_response(text=_DETAIL_HTML)
-        episode_resp = _make_mock_response(text=_EPISODE_HTML)
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=_make_mock_response(json_data=answer))
-        mock_client.get = AsyncMock(
-            side_effect=lambda url, **_kw: (
-                episode_resp if "/episode-" in str(url) else detail_resp
-            )
-        )
-        plugin._client = mock_client
-        return plugin, mock_client
-
     async def test_skips_hits_that_are_no_series(self) -> None:
-        # The ajax search also lists FAQ pages; each cost a detail page and a
-        # made-up episode page
+        # The suggest API also lists episodes and genres; each cost a detail
+        # page and a made-up episode page
         answer = [
             *_AJAX_SEARCH_RESPONSE,
             {
-                "title": "wieso ist <em>naruto</em> nicht auf ger sub",
-                "description": "Wir helfen dir bei Problemen",
-                "link": "/support/frage/wieso-ist-naruto-nicht-auf-ger-sub",
+                "name": "wieso ist naruto nicht auf ger sub",
+                "url": "/support/frage/wieso-ist-naruto-nicht-auf-ger-sub",
             },
         ]
-        plugin, client = self._plugin_answering(answer)
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        mock_client = _site_client(answer)
+        plugin._client = mock_client
 
         await plugin.search("naruto", season=1, episode=1)
 
-        requested = [str(c.args[0]) for c in client.get.call_args_list]
+        requested = [
+            str(c.args[0])
+            for c in mock_client.get.call_args_list
+            if "api/search/suggest" not in str(c.args[0])
+        ]
         assert requested
         assert not [url for url in requested if "/support/" in url]
 
     async def test_scrapes_only_matching_series(self) -> None:
         # Loose matches cost pages and link-outs; the sister site s.to gates
         # its link-outs after such bursts
-        plugin, client = self._plugin_answering(_AJAX_SEARCH_RESPONSE)
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        mock_client = _site_client(_AJAX_SEARCH_RESPONSE)
+        plugin._client = mock_client
 
         await plugin.search("Naruto Shippuuden", season=1, episode=1)
 
-        requested = [str(c.args[0]) for c in client.get.call_args_list]
+        requested = [
+            str(c.args[0])
+            for c in mock_client.get.call_args_list
+            if "api/search/suggest" not in str(c.args[0])
+            and "/r?t=" not in str(c.args[0])
+        ]
         assert requested
         assert all("naruto-shippuuden" in url for url in requested)
 
-    async def test_empty_answer_means_no_hits_not_invalid_json(self) -> None:
-        # The site answers a search without hits with an empty body
-        # ("Breaking Bad"), which was logged as invalid JSON on every request
+    async def test_no_hits_is_not_invalid_json(self) -> None:
+        """``{"shows": []}`` is a search without results."""
         plugin = _make_plugin()
         plugin._domain_verified = True
-        mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(return_value=_make_mock_response(text=""))
-        plugin._client = mock_client
+        plugin._client = _site_client([])
 
         with capture_logs() as logs:
             results = await plugin.search("Breaking Bad")
@@ -528,17 +600,121 @@ class TestSearch:
         assert results == []
         assert not [e for e in logs if e["event"] == "aniworld_invalid_json"]
 
+    async def test_an_empty_body_is_no_hits(self) -> None:
+        """A blank answer (a proxy, a stripped response) is no hits, not a
+        crash and not broken JSON."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        plugin._client = _site_client(_AJAX_SEARCH_RESPONSE)
+        plugin._client.get.side_effect = None
+        plugin._client.get.return_value = _make_mock_response(text="")
+
+        with capture_logs() as logs:
+            results = await plugin.search("naruto")
+
+        assert results == []
+        assert not [e for e in logs if e["event"] == "aniworld_invalid_json"]
+
+    async def test_a_challenge_page_is_logged_as_invalid_json(self) -> None:
+        """An HTML wall where JSON belongs is reported, not parsed away."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        plugin._client = _site_client(_AJAX_SEARCH_RESPONSE)
+        plugin._client.get.side_effect = None
+        plugin._client.get.return_value = _make_mock_response(
+            text="<html>DDoS-Guard</html>"
+        )
+
+        with capture_logs() as logs:
+            results = await plugin.search("naruto")
+
+        assert results == []
+        assert [e for e in logs if e["event"] == "aniworld_invalid_json"]
+
     async def test_a_refused_search_is_unreachable(self) -> None:
         plugin = _make_plugin()
         plugin._domain_verified = True
 
         mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(side_effect=httpx.ConnectError("timeout"))
+        mock_client.get = AsyncMock(side_effect=httpx.ConnectError("timeout"))
         mock_client.head = AsyncMock(side_effect=httpx.ConnectError("timeout"))
         plugin._client = mock_client
 
         with pytest.raises(PluginUnreachableError):
             await plugin.search("naruto")
+
+
+class TestHosterLinks:
+    async def test_a_play_token_becomes_the_hoster_url(self) -> None:
+        """The site answers /r?t= with a 302 only to the client that read the
+        episode page, so the plugin resolves the token and publishes the
+        hoster URL; the link validator only sees that URL."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        plugin._client = _site_client(_AJAX_SEARCH_RESPONSE)
+
+        results = await plugin.search("naruto")
+
+        assert [link["link"] for link in results[0].download_links] == [
+            "https://voe.sx/e/100",
+            "https://voe.sx/e/101",
+            "https://voe.sx/e/102",
+            "https://voe.sx/e/103",
+        ]
+
+    async def test_a_token_that_does_not_resolve_is_dropped(self) -> None:
+        """A token the site turns away cannot be followed downstream either,
+        so it must not reach the player as a dead link."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        plugin._client = _site_client(_AJAX_SEARCH_RESPONSE, hoster="")
+
+        results = await plugin.search("naruto")
+
+        assert results == []
+
+    async def test_only_the_resolved_links_survive(self) -> None:
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        search_resp = _make_mock_response(json_data={"shows": _AJAX_SEARCH_RESPONSE})
+        detail_resp = _make_mock_response(text=_DETAIL_HTML)
+        episode_resp = _make_mock_response(text=_EPISODE_HTML)
+
+        def _route_get(url, **_kw):
+            target = str(url)
+            if "api/search/suggest" in target:
+                return search_resp
+            if "/r?t=" in target:
+                token = target.rsplit("=", 1)[-1]
+                hoster = f"https://voe.sx/e/{token}" if token == "100" else None
+                return _play_token_response(hoster)
+            return episode_resp if "/episode-" in target else detail_resp
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.get = AsyncMock(side_effect=_route_get)
+        plugin._client = client
+
+        results = await plugin.search("naruto")
+
+        assert [link["link"] for link in results[0].download_links] == [
+            "https://voe.sx/e/100"
+        ]
+
+    async def test_the_token_is_opened_from_the_episode_page(self) -> None:
+        """The site redirects a link-out only from the page that lists it."""
+        plugin = _make_plugin()
+        plugin._domain_verified = True
+        client = _site_client(_AJAX_SEARCH_RESPONSE)
+        plugin._client = client
+
+        await plugin.search("naruto")
+
+        token_calls = [
+            call for call in client.get.call_args_list if "/r?t=" in str(call.args[0])
+        ]
+        assert token_calls
+        headers = token_calls[0].kwargs["headers"]
+        assert headers["Referer"].endswith("/staffel-1/episode-1")
 
 
 # ---------------------------------------------------------------------------
@@ -641,33 +817,31 @@ class TestCleanup:
 
 
 def _season_table(season: int, rows: list[tuple[str, str]]) -> str:
-    """A season page's episode table as the site renders it."""
+    """A season page's episode rows as the 2026-12 site renders them."""
     body = "".join(
-        f'<tr data-episode-id="{season}{n}" itemprop="episode">'
-        f'<td class="season{season}EpisodeID">'
-        f'<meta itemprop="episodeNumber" content="{n}" />'
-        f'<a href="/anime/stream/one-piece/staffel-{season}/episode-{n}">'
-        f"Folge {n}</a></td>"
-        '<td class="seasonEpisodeTitle">'
-        f'<a href="/anime/stream/one-piece/staffel-{season}/episode-{n}">'
-        f"<strong>{german}</strong> - <span>{english}</span></a></td></tr>"
+        '<tr class="episode-row">'
+        f'<td class="episode-number-cell">{n}</td>'
+        '<td class="episode-title-cell">'
+        f'<span class="episode-title-ger">{german}</span>'
+        f'<span class="episode-title-eng">{english}</span></td>'
+        "</tr>"
         for n, (german, english) in enumerate(rows, start=1)
     )
-    return f'<table class="seasonEpisodesList"><tbody>{body}</tbody></table>'
+    return f'<table class="episode-table"><tbody>{body}</tbody></table>'
 
 
 def _series_page(seasons: int) -> str:
     """A series page: the navigation's season links and staffel-1's table."""
     nav = "".join(
-        f'<a href="/anime/stream/one-piece/staffel-{n}">Staffel {n}</a>'
+        f'<a href="/anime/one-piece/staffel-{n}">Staffel {n}</a>'
         for n in range(1, seasons + 1)
     )
     return (
         "<html><body>"
-        '<div class="genres"><ul><li><a href="/genre/action">Action</a></li></ul></div>'
-        f'<div class="hosterSiteDirectNav">{nav}'
-        '<a href="/anime/stream/one-piece/filme">Filme</a>'
-        '<a href="/anime/stream/one-piece/staffel-1/episode-1">1</a></div>'
+        '<a class="series-genre-tag" href="/genre/action">Action</a>'
+        f'<nav class="season-pills"><a href="/anime/one-piece">Filme</a>{nav}'
+        '<a class="series-play-btn" '
+        'href="/anime/one-piece/staffel-1/episode-1">Folge 1</a></nav>'
         + _season_table(1, [("Hier kommt Ruffy", f"{_LUFFY} [Episode 001]")])
         + "</body></html>"
     )
@@ -683,9 +857,7 @@ _STAFFEL_2 = "<html><body>" + _season_table(
         ("Das Versprechen", "A Promise Between Men! [Episode 063]"),
     ],
 )
-_ONE_PIECE_HIT = [
-    {"title": "One Piece", "description": "Piraten", "link": "/anime/stream/one-piece"}
-]
+_ONE_PIECE_HIT = [{"name": "One Piece", "url": "/anime/one-piece"}]
 
 
 def _locating_plugin(
@@ -698,13 +870,18 @@ def _locating_plugin(
     plugin._cache = cache
     paths: list[str] = []
     pages = {
-        "/anime/stream/one-piece": series_page or _series_page(2),
-        "/anime/stream/one-piece/staffel-1": _series_page(2),
-        "/anime/stream/one-piece/staffel-2": _STAFFEL_2,
+        "/anime/one-piece": series_page or _series_page(2),
+        "/anime/one-piece/staffel-1": _series_page(2),
+        "/anime/one-piece/staffel-2": _STAFFEL_2,
     }
 
     async def _get(url: str, **_kw: Any) -> httpx.Response:
         path = str(url).removeprefix("https://aniworld.to")
+        if "api/search/suggest" in path:
+            return _make_mock_response(json_data={"shows": _ONE_PIECE_HIT})
+        if path.startswith("/r?t="):
+            # the play token behind a hoster button, not a page
+            return _play_token_response(f"https://voe.sx/e/{path.rsplit('=', 1)[1]}")
         paths.append(path)
         if "/episode-" in path:
             return _make_mock_response(text=_EPISODE_HTML)
@@ -716,7 +893,6 @@ def _locating_plugin(
         )
 
     client = AsyncMock(spec=httpx.AsyncClient)
-    client.post = AsyncMock(return_value=_make_mock_response(json_data=_ONE_PIECE_HIT))
     client.get = AsyncMock(side_effect=_get)
     plugin._client = client
     return plugin, paths
@@ -753,7 +929,7 @@ class TestLocatesEpisodes:
             "site_episode": 1,
             "episode_located_by": "number",
         }
-        assert "/anime/stream/one-piece/staffel-2/episode-1" in paths
+        assert "/anime/one-piece/staffel-2/episode-1" in paths
         assert not any("/staffel-5/" in path for path in paths)
         located = next(e for e in logs if e["event"] == "aniworld_episode_located")
         assert (
@@ -809,8 +985,8 @@ class TestLocatesEpisodes:
             )
 
         assert results[0].metadata["episode_located_by"] == "title"
-        assert "/anime/stream/one-piece/staffel-2/episode-1" in paths
-        assert "/anime/stream/one-piece/staffel-1/episode-1" not in paths
+        assert "/anime/one-piece/staffel-2/episode-1" in paths
+        assert "/anime/one-piece/staffel-1/episode-1" not in paths
         located = next(e for e in logs if e["event"] == "aniworld_episode_located")
         assert located["partial"] is True
 
@@ -847,7 +1023,7 @@ class TestLocatesEpisodes:
 
         assert len(results) == 1
         assert results[0].metadata["site_episode"] == 1
-        assert "/anime/stream/one-piece/staffel-2/episode-1" in paths
+        assert "/anime/one-piece/staffel-2/episode-1" in paths
 
     async def test_an_episode_not_located_gives_no_result(self) -> None:
         plugin, paths = _locating_plugin()
@@ -885,7 +1061,7 @@ class TestLocatesEpisodes:
             "season": 5,
             "episode": 2,
         }
-        assert "/anime/stream/one-piece/staffel-5/episode-2" in paths
+        assert "/anime/one-piece/staffel-5/episode-2" in paths
         assert not any(path.endswith(("/staffel-1", "/staffel-2")) for path in paths)
 
     async def test_the_index_is_kept_for_a_week(self) -> None:
@@ -906,7 +1082,7 @@ class TestLocatesEpisodes:
             [2, 1, "Ein Bad in Magensäure", _LABOON, 62],
             [2, 2, "Das Versprechen", "A Promise Between Men!", 63],
         ]
-        assert paths.count("/anime/stream/one-piece/staffel-2") == 1
+        assert paths.count("/anime/one-piece/staffel-2") == 1
 
         # the next request reads no season page
         cache.get.return_value = rows
@@ -918,8 +1094,8 @@ class TestLocatesEpisodes:
 
         assert len(results) == 1
         assert paths == [
-            "/anime/stream/one-piece",
-            "/anime/stream/one-piece/staffel-2/episode-1",
+            "/anime/one-piece",
+            "/anime/one-piece/staffel-2/episode-1",
         ]
 
     async def test_a_series_page_without_season_links_is_one_season(self) -> None:
@@ -932,11 +1108,12 @@ class TestLocatesEpisodes:
 
         assert len(results) == 1
         assert results[0].metadata["site_episode"] == 1
-        assert "/anime/stream/one-piece/staffel-1" in paths
+        assert "/anime/one-piece/staffel-1" in paths
 
 
 class TestApostropheQuery:
-    """aniworld returns an empty body for a keyword with an apostrophe."""
+    """The former /ajax/search answered an empty body for a keyword with an
+    apostrophe; the suggest API answers it, the fallback stays."""
 
     def test_possessive_is_dropped(self) -> None:
         assert (
@@ -957,28 +1134,34 @@ class TestApostropheQuery:
         plugin = _make_plugin()
         plugin._domain_verified = True
 
-        empty_resp = _make_mock_response()
-        search_resp = _make_mock_response(json_data=_AJAX_JOJO_RESPONSE)
+        empty_resp = _make_mock_response(json_data={"shows": []})
+        jojo_resp = _make_mock_response(json_data={"shows": _AJAX_JOJO_RESPONSE})
         detail_resp = _make_mock_response(text=_DETAIL_HTML)
         episode_resp = _make_mock_response(text=_EPISODE_HTML)
 
+        queue = [empty_resp, jojo_resp]
+
         def _route_get(url, **_kw):
-            return episode_resp if "/episode-" in str(url) else detail_resp
+            target = str(url)
+            if "api/search/suggest" in target:
+                return queue.pop(0)
+            if "/r?t=" in target:
+                token = target.rsplit("=", 1)[-1]
+                return _play_token_response(f"https://voe.sx/e/{token}")
+            return episode_resp if "/episode-" in target else detail_resp
 
         mock_client = AsyncMock(spec=httpx.AsyncClient)
-        mock_client.post = AsyncMock(side_effect=[empty_resp, search_resp])
         mock_client.get = AsyncMock(side_effect=_route_get)
         plugin._client = mock_client
 
         results = await plugin.search("JoJo's Bizarre Adventure")
 
-        assert mock_client.post.await_count == 2
-        assert mock_client.post.call_args_list[0].kwargs["data"] == {
-            "keyword": "JoJo's Bizarre Adventure"
-        }
-        assert mock_client.post.call_args_list[1].kwargs["data"] == {
-            "keyword": "Bizarre Adventure"
-        }
+        terms = [
+            c.kwargs["params"]["term"]
+            for c in mock_client.get.call_args_list
+            if "api/search/suggest" in str(c.args[0])
+        ]
+        assert terms == ["JoJo's Bizarre Adventure", "Bizarre Adventure"]
         assert len(results) == 1
         assert results[0].title == "JoJo's Bizarre Adventure (2012)"
 
@@ -987,7 +1170,7 @@ class TestApostropheQuery:
 async def test_a_search_page_that_times_out_is_a_timeout() -> None:
     """A slow site is a timeout in the plugin record, not a search without
     results."""
-    respx.post("https://aniworld.to/ajax/search").mock(
+    respx.get("https://aniworld.to/api/search/suggest").mock(
         side_effect=httpx.ReadTimeout("slow")
     )
     plugin = _make_plugin()
