@@ -59,6 +59,7 @@ async def test_challenged_page_is_loaded_through_the_browser(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fetcher = AsyncMock()
+    fetcher.last_solve = MagicMock(return_value=None)
     fetcher.fetch_text = AsyncMock(return_value="<html></html>")
     monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
     monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})

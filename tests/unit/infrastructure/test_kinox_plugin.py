@@ -904,6 +904,7 @@ class TestCloudflareFallback:
         from scavengarr.infrastructure.plugins.httpx_base import HttpxPluginBase
 
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})
         p = kinox_mod.KinoxPlugin()

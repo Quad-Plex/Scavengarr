@@ -798,6 +798,7 @@ class TestCloudflareFallback:
         client = AsyncMock(spec=httpx.AsyncClient)
         client.get = AsyncMock(return_value=challenge)
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value=LISTING_HTML)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})

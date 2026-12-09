@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -672,6 +672,7 @@ class TestCloudflareChallenge:
             200, json=DETAIL_MOVIE_RESPONSE
         )
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(
             return_value=json.dumps({"results": [SEARCH_RESPONSE["results"][0]]})
         )
@@ -727,6 +728,7 @@ class TestCloudflareChallenge:
             200, json=DETAIL_MOVIE_RESPONSE
         )
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(
             return_value="<html><head><title>Moflix</title></head></html>"
         )

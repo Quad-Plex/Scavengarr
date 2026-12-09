@@ -114,6 +114,9 @@ class HttpxPluginBase:
     # session for that site (its clearance cookie is valid with that UA only)
     _browser_user_agents: dict[str, str] = {}  # noqa: RUF012  # shared on purpose
     _session_adopted_at: dict[str, float] = {}  # noqa: RUF012  # shared on purpose
+    # hosts whose last browser solve clicked the challenge checkbox: the
+    # next solve of such a host may click at once (fast_click, turnstile.py)
+    _click_hosts: set[str] = set()  # noqa: RUF012  # shared on purpose
     # browser solves in flight (kept referenced: they outlive cut requests)
     _background_solves: set[asyncio.Task[str | None]] = set()  # noqa: RUF012
 
@@ -168,6 +171,7 @@ class HttpxPluginBase:
         HttpxPluginBase._cf_blocked_until.clear()
         HttpxPluginBase._browser_user_agents.clear()
         HttpxPluginBase._session_adopted_at.clear()
+        HttpxPluginBase._click_hosts.clear()
 
     @staticmethod
     def set_cache(cache: CachePort | None) -> None:
@@ -524,6 +528,7 @@ class HttpxPluginBase:
                 full_url,
                 timeout=_BROWSER_FETCH_TIMEOUT_S,
                 headers=headers,
+                fast_click=(urlparse(url).hostname or "") in self._click_hosts,
             )
 
         client = await self._ensure_client()
@@ -712,6 +717,7 @@ class HttpxPluginBase:
             url=url,
             context=context,
             challenge=challenge,
+            fast_click=host in self._click_hosts,
         )
         solve = asyncio.create_task(
             self._solve_and_adopt(fetcher, url, headers=headers)
@@ -719,7 +725,28 @@ class HttpxPluginBase:
         self._background_solves.add(solve)
         solve.add_done_callback(_forget_solve)
         # A failed solve or a cut request leaves the challenge open: unsolved
+        shield_started = time.monotonic()
         body = await asyncio.shield(solve)
+        shield_ms = int((time.monotonic() - shield_started) * 1000)
+        stats = fetcher.last_solve(host) if body is not None else None
+        if stats is not None:
+            if stats.clicked:
+                self._click_hosts.add(host)
+            else:
+                self._click_hosts.discard(host)
+        # wait_ms is the whole shield wait, duration_ms the solve itself;
+        # what is left of the wait was spent queued for the browser
+        self._log.info(
+            f"{self.name}_cloudflare_solved",
+            url=url,
+            host=host,
+            duration_ms=stats.duration_ms if stats is not None else shield_ms,
+            wait_ms=shield_ms,
+            queue_wait_ms=(
+                max(0, shield_ms - stats.duration_ms) if stats is not None else 0
+            ),
+            clicked=stats.clicked if stats is not None else None,
+        )
         settle_challenge(solved=body is not None)
         return body
 
@@ -730,10 +757,19 @@ class HttpxPluginBase:
         *,
         headers: dict[str, str] | None = None,
     ) -> str | None:
-        """Load *url* in the browser, then take over the browser's session."""
+        """Load *url* in the browser, then take over the browser's session.
+
+        A host in ``_click_hosts`` last needed a click: the browser ticks
+        its challenge checkbox at once (``fast_click``).
+        """
+        host = urlparse(url).hostname or ""
+        fast_click = host in self._click_hosts
         try:
             body = await fetcher.fetch_text(
-                url, timeout=_BROWSER_FETCH_TIMEOUT_S, headers=headers
+                url,
+                timeout=_BROWSER_FETCH_TIMEOUT_S,
+                headers=headers,
+                fast_click=fast_click,
             )
             if body is None:
                 return None
@@ -744,7 +780,11 @@ class HttpxPluginBase:
         except Exception:
             # Nobody may await a solve whose request was cut: log it here
             self._log.warning(
-                f"{self.name}_browser_solve_failed", url=url, exc_info=True
+                f"{self.name}_browser_solve_failed",
+                url=url,
+                host=host,
+                fast_click=fast_click,
+                exc_info=True,
             )
             raise
 
