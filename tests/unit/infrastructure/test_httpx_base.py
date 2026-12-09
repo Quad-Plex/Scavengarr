@@ -491,6 +491,7 @@ class TestSafeFetchChallenge:
     ) -> None:
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value="<html>solved</html>")
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         respx.get("https://example.com/api").respond(503, html=self._CHALLENGE)
@@ -574,6 +575,7 @@ class TestChallengeFlag:
     ) -> None:
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value="<html>solved</html>")
         fetcher.session = AsyncMock(return_value=None)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
@@ -599,6 +601,7 @@ class TestChallengeFlag:
     ) -> None:
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value=None)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         respx.get("https://example.com/page").respond(503, html=self._CHALLENGE)
@@ -622,6 +625,7 @@ class TestChallengeFlag:
         to *redirect*."""
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.resolve_redirect = AsyncMock(return_value=redirect)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         respx.get("https://example.com/external/abc").respond(403, html=self._CHALLENGE)

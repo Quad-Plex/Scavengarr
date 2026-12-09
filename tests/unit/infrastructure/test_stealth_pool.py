@@ -380,7 +380,9 @@ class TestStealthPoolFetchText:
             text = await pool.fetch_text("https://filmfans.org/x", timeout=10)
 
         assert text == "<html><body>real page</body></html>"
-        mock_solve.assert_awaited_once_with(page, timeout_ms=10_000)
+        mock_solve.assert_awaited_once_with(
+            page, timeout_ms=10_000, fast_click=False, stats=[]
+        )
 
     async def test_unsolved_challenge_returns_none(self) -> None:
         shared_pool, _, context = _mock_pool_stack()

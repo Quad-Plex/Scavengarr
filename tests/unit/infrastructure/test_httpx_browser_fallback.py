@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -71,6 +71,7 @@ class TestResolveRedirect:
     async def test_challenge_uses_browser(self) -> None:
         respx.get("https://cf.example/external/abc").respond(403, text=_CF_CHALLENGE)
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.resolve_redirect = AsyncMock(
             return_value=Redirect("https://filecrypt.cc/Container/y.html", passed=True)
         )
@@ -111,6 +112,7 @@ class TestCloudflareHostMemo:
             403, text=_CF_CHALLENGE
         )
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value="<html>ok</html>")
         HttpxPluginBase.set_browser_fetcher(fetcher)
 
@@ -129,6 +131,7 @@ class TestCloudflareHostMemo:
             403, text=_CF_CHALLENGE
         )
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value="<html>ok</html>")
         fetcher.resolve_redirect = AsyncMock(
             return_value=Redirect("https://filecrypt.cc/c", passed=True)
@@ -149,6 +152,7 @@ class TestCloudflareHostMemo:
             403, text=_CF_CHALLENGE
         )
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value="<html>ok</html>")
         HttpxPluginBase.set_browser_fetcher(fetcher)
         clock = {"now": 1000.0}
@@ -206,6 +210,7 @@ class TestFetchText:
     async def test_returns_body_on_success(self) -> None:
         respx.get("https://cf.example/page").respond(200, text="<html>ok</html>")
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         HttpxPluginBase.set_browser_fetcher(fetcher)
 
         async with httpx.AsyncClient() as client:
@@ -247,6 +252,7 @@ class TestFetchText:
     async def test_cloudflare_challenge_falls_back_to_browser(self) -> None:
         respx.get("https://cf.example/api").respond(403, text=_CF_CHALLENGE)
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value='{"result": [1]}')
         HttpxPluginBase.set_browser_fetcher(fetcher)
 
@@ -264,6 +270,7 @@ class TestFetchText:
         browser too, not only in the httpx request."""
         respx.get("https://cf.example/api").respond(403, text=_CF_CHALLENGE)
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value="{}")
         HttpxPluginBase.set_browser_fetcher(fetcher)
 
@@ -306,6 +313,7 @@ class TestFetchText:
     async def test_plain_error_does_not_use_browser(self) -> None:
         respx.get("https://cf.example/missing").respond(404, text="not found")
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         HttpxPluginBase.set_browser_fetcher(fetcher)
 
         async with httpx.AsyncClient() as client:
@@ -326,6 +334,7 @@ class TestFetchText:
     async def test_browser_failure_returns_none(self) -> None:
         respx.get("https://cf.example/page").respond(403, text=_CF_CHALLENGE)
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value=None)
         HttpxPluginBase.set_browser_fetcher(fetcher)
 
@@ -339,6 +348,7 @@ _SESSION = BrowserSession(cookies={"cf_clearance": "abc"}, user_agent="BrowserUA
 
 def _solving_fetcher(session: BrowserSession | None = _SESSION) -> AsyncMock:
     fetcher = AsyncMock()
+    fetcher.last_solve = MagicMock(return_value=None)
     fetcher.fetch_text = AsyncMock(return_value="<html>solved</html>")
     fetcher.session = AsyncMock(return_value=session)
     return fetcher
@@ -462,7 +472,11 @@ class TestBrowserSessionReuse:
         started, release = asyncio.Event(), asyncio.Event()
 
         async def _slow_solve(
-            url: str, *, timeout: float, headers: object = None
+            url: str,
+            *,
+            timeout: float,
+            headers: object = None,
+            fast_click: bool = False,
         ) -> str:
             started.set()
             await release.wait()
@@ -491,7 +505,11 @@ class TestBrowserSessionReuse:
         started, release = asyncio.Event(), asyncio.Event()
 
         async def _broken_solve(
-            url: str, *, timeout: float, headers: object = None
+            url: str,
+            *,
+            timeout: float,
+            headers: object = None,
+            fast_click: bool = False,
         ) -> str:
             started.set()
             await release.wait()

@@ -460,7 +460,13 @@ class TestKinogerCloudflareFallback:
         mock_client.get = AsyncMock(side_effect=_challenge)
         plug._client = mock_client
 
-        async def _browser(url: str, *, timeout: float, headers: object = None) -> str:
+        async def _browser(
+            url: str,
+            *,
+            timeout: float,
+            headers: object = None,
+            fast_click: bool = False,
+        ) -> str:
             if "search_start=2" in url:
                 return ""
             if "do=search" in url:
@@ -468,6 +474,7 @@ class TestKinogerCloudflareFallback:
             return _SERIES_DETAIL_HTML if "stranger" in url else _DETAIL_HTML
 
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(side_effect=_browser)
         HttpxPluginBase.set_browser_fetcher(fetcher)
         try:

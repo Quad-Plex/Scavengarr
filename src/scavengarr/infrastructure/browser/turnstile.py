@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import structlog
 from patchright.async_api import Locator, Page
 
+from scavengarr.domain.ports.browser_fetcher import SolveStats
 from scavengarr.infrastructure.browser.page_gate import (
     mark_resolution_challenge,
     mark_resolution_passed,
@@ -171,7 +172,11 @@ async def _solve_altcha_widget(page: Page, form: Locator) -> bool:
 
 
 async def pass_turnstile_widget(
-    page: Page, *, timeout_ms: int, fast_click: bool = False
+    page: Page,
+    *,
+    timeout_ms: int,
+    fast_click: bool = False,
+    stats: list[SolveStats] | None = None,
 ) -> bool:
     """Pass a Turnstile widget embedded in a form, then submit the form.
 
@@ -187,7 +192,8 @@ async def pass_turnstile_widget(
     (``mark_resolution_passed``): the submit comes only after it.
 
     *fast_click* ticks the checkbox at once instead of after
-    ``_CLICK_AFTER_S`` (a host known to always need the click).
+    ``_CLICK_AFTER_S`` (a host known to always need the click). A *stats*
+    list gets one ``SolveStats`` when a solve succeeded.
     """
     if not await page.locator(_WIDGET_TOKEN).count():
         return False
@@ -214,11 +220,14 @@ async def pass_turnstile_widget(
                 raise
             await form.evaluate(_SUBMIT_JS)
             mark_resolution_passed()
+            duration_ms = int((_now() - start) * 1000)
+            if stats is not None:
+                stats.append(SolveStats(bool(last_click), duration_ms))
             log.info(
                 "turnstile_widget_passed",
                 url=page.url,
                 host=_host(page),
-                duration_ms=int((_now() - start) * 1000),
+                duration_ms=duration_ms,
                 reason="clicked" if last_click is not None else "no_click_needed",
                 clicked=bool(last_click),
                 altcha=altcha,
@@ -240,7 +249,11 @@ async def pass_turnstile_widget(
 
 
 async def solve_cloudflare(
-    page: Page, *, timeout_ms: int, fast_click: bool = False
+    page: Page,
+    *,
+    timeout_ms: int,
+    fast_click: bool = False,
+    stats: list[SolveStats] | None = None,
 ) -> bool:
     """Wait for a Cloudflare challenge to clear, clicking Turnstile if needed.
 
@@ -251,7 +264,8 @@ async def solve_cloudflare(
     passes nothing.
 
     *fast_click* ticks the checkbox at once instead of after
-    ``_CLICK_AFTER_S`` (a host known to always need the click).
+    ``_CLICK_AFTER_S`` (a host known to always need the click). A *stats*
+    list gets one ``SolveStats`` when a solve succeeded.
     """
     if not await is_challenge_page(page):
         return True
@@ -280,11 +294,14 @@ async def solve_cloudflare(
         if not await is_challenge_page(page):
             await _settle(page)
             mark_resolution_passed()
+            duration_ms = int((_now() - start) * 1000)
+            if stats is not None:
+                stats.append(SolveStats(last_click is not None, duration_ms))
             log.info(
                 "cloudflare_solved",
                 url=page.url,
                 host=_host(page),
-                duration_ms=int((_now() - start) * 1000),
+                duration_ms=duration_ms,
                 reason="clicked" if last_click is not None else "no_click_needed",
                 clicked=last_click is not None,
             )

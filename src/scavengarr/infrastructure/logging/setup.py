@@ -18,6 +18,9 @@ import structlog
 from structlog.typing import EventDict
 
 from scavengarr.infrastructure.config.schema import AppConfig
+from scavengarr.infrastructure.hoster_resolvers.registry import (
+    record_resolver_warning,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -154,6 +157,7 @@ def _structlog_processors() -> list[structlog.typing.Processor]:
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
+        record_resolver_warning,
         structlog.processors.format_exc_info,
         _redact_secrets,
         structlog.stdlib.ProcessorFormatter.wrap_for_formatter,

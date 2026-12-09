@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from contextvars import ContextVar
 from dataclasses import fields, replace
 from functools import partial
 from typing import Any
@@ -44,6 +45,32 @@ from scavengarr.infrastructure.hoster_resolvers.challenge_cooldown import (
 )
 
 log = structlog.get_logger(__name__)
+
+# The resolver runs in its own task, which copies the context: a list set
+# before the task starts is the one object both sides see.
+_resolver_warnings: ContextVar[list[str] | None] = ContextVar(
+    "resolver_warnings", default=None
+)
+
+_WARNING_LEVELS = frozenset({"warning", "error", "critical"})
+_RESOLVER_LOGGER = "scavengarr.infrastructure.hoster_resolvers"
+
+
+def record_resolver_warning(
+    logger: Any, method_name: str, event_dict: structlog.typing.EventDict
+) -> structlog.typing.EventDict:
+    """Structlog processor: note a resolver's warning for ``hoster_resolve_failed``."""
+    box = _resolver_warnings.get()
+    event = event_dict.get("event")
+    if (
+        box is not None
+        and event_dict.get("level") in _WARNING_LEVELS
+        and str(event_dict.get("logger", "")).startswith(_RESOLVER_LOGGER)
+        and event != "hoster_resolve_failed"
+    ):
+        box.append(str(event))
+    return event_dict
+
 
 # Cache TTLs for resolver results
 _CACHE_TTL_ALIVE = 3600  # 1 hour for successful resolutions
@@ -626,7 +653,13 @@ class HosterResolverRegistry:
         the player fetches it through Scavengarr.
         """
         if result is None:
-            log.warning("hoster_resolve_failed", hoster=hoster_name, url=url)
+            warnings = _resolver_warnings.get()
+            log.warning(
+                "hoster_resolve_failed",
+                hoster=hoster_name,
+                url=url,
+                reason=warnings[-1] if warnings else "no_result",
+            )
             return "dead", None, True
         # The resolver's name is the canonical hoster: a link that redirects
         # from a shortener to voe is voe, however its site labelled it
@@ -916,6 +949,7 @@ class HosterResolverRegistry:
         mark = ChallengeMark()
         started = time.monotonic()
         cancels = _cancels()
+        _resolver_warnings.set([])
         with self._telemetry.stage("hoster_resolve", resolver=resolver.name) as stage:
             try:
                 async with asyncio.timeout(

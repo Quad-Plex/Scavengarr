@@ -67,6 +67,14 @@ class PageClaim:
 page_claim: ContextVar[PageClaim | None] = ContextVar("page_claim", default=None)
 
 
+@dataclass(frozen=True)
+class SolveStats:
+    """What one Cloudflare solve took and whether it clicked."""
+
+    clicked: bool
+    duration_ms: int
+
+
 @runtime_checkable
 class BrowserFetcherPort(Protocol):
     """Fetches a URL through a real browser (e.g. behind Cloudflare Turnstile).
@@ -81,8 +89,12 @@ class BrowserFetcherPort(Protocol):
         *,
         timeout: float,
         headers: Mapping[str, str] | None = None,
+        fast_click: bool = False,
     ) -> str | None:
         """Return the response body of *url* (HTML or raw text such as JSON).
+
+        *fast_click* ticks a challenge checkbox at once (a host known to
+        always need the click).
 
         *headers* go with the page's requests. An API that needs a header
         rather than a cookie (moflix: ``X-XSRF-TOKEN``) keeps it, which a
@@ -90,6 +102,10 @@ class BrowserFetcherPort(Protocol):
         page could not be loaded or the challenge was not solved within
         *timeout* seconds.
         """
+        ...
+
+    def last_solve(self, host: str) -> SolveStats | None:
+        """Return the stats of the last Cloudflare solve for *host*, or None."""
         ...
 
     async def resolve_redirect(self, url: str, *, timeout: float) -> Redirect:

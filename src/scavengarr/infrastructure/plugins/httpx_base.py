@@ -528,6 +528,7 @@ class HttpxPluginBase:
                 full_url,
                 timeout=_BROWSER_FETCH_TIMEOUT_S,
                 headers=headers,
+                fast_click=(urlparse(url).hostname or "") in self._click_hosts,
             )
 
         client = await self._ensure_client()
@@ -727,16 +728,24 @@ class HttpxPluginBase:
         shield_started = time.monotonic()
         body = await asyncio.shield(solve)
         shield_ms = int((time.monotonic() - shield_started) * 1000)
-        # queue_wait_ms is the shield wait minus the solve's own duration.
-        # The fetcher returns only the body, so the duration turnstile.py
-        # logs (its duration_ms) is not visible here; the wait is all
-        # browser work, hence 0 until the port carries the solve duration.
+        stats = fetcher.last_solve(host) if body is not None else None
+        if stats is not None:
+            if stats.clicked:
+                self._click_hosts.add(host)
+            else:
+                self._click_hosts.discard(host)
+        # wait_ms is the whole shield wait, duration_ms the solve itself;
+        # what is left of the wait was spent queued for the browser
         self._log.info(
             f"{self.name}_cloudflare_solved",
             url=url,
             host=host,
-            duration_ms=shield_ms,
-            queue_wait_ms=0,
+            duration_ms=stats.duration_ms if stats is not None else shield_ms,
+            wait_ms=shield_ms,
+            queue_wait_ms=(
+                max(0, shield_ms - stats.duration_ms) if stats is not None else 0
+            ),
+            clicked=stats.clicked if stats is not None else None,
         )
         settle_challenge(solved=body is not None)
         return body
@@ -750,16 +759,17 @@ class HttpxPluginBase:
     ) -> str | None:
         """Load *url* in the browser, then take over the browser's session.
 
-        A host in ``_click_hosts`` last needed a click; the port has no
-        ``fast_click`` argument yet, so the flag is only recorded here
-        (the ``<name>_browser_fallback`` log) until the browser fetcher
-        carries it through to turnstile.py.
+        A host in ``_click_hosts`` last needed a click: the browser ticks
+        its challenge checkbox at once (``fast_click``).
         """
         host = urlparse(url).hostname or ""
         fast_click = host in self._click_hosts
         try:
             body = await fetcher.fetch_text(
-                url, timeout=_BROWSER_FETCH_TIMEOUT_S, headers=headers
+                url,
+                timeout=_BROWSER_FETCH_TIMEOUT_S,
+                headers=headers,
+                fast_click=fast_click,
             )
             if body is None:
                 return None
