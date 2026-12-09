@@ -12,6 +12,7 @@ import pytest
 import respx
 
 from scavengarr.infrastructure.plugins import data_api
+from scavengarr.infrastructure.stremio.episode_filter import filter_by_episode
 
 _PLUGIN_PATH = Path(__file__).resolve().parents[3] / "plugins" / "movie4k.py"
 
@@ -94,6 +95,53 @@ class TestSharedApiBehaviour:
         )
 
         assert [lnk["link"] for lnk in sr.download_links] == ["https://voe.sx/e/e5"]
+        assert sr.download_links[0]["label"].startswith("2x5 ")
+
+    def test_episode_result_survives_the_stremio_episode_filter(self, mod) -> None:
+        detail = {
+            "tv": 1,
+            "s": 2,
+            "streams": [
+                {"stream": "https://dood.to/d/e5", "e": 5},
+                {"stream": "https://voe.sx/e/e4", "e": 4},
+            ],
+        }
+
+        sr = self._plugin(mod)._build_search_result(
+            self._ENTRY, detail, season=2, episode=5
+        )
+
+        kept = filter_by_episode([sr], 2, 5)
+        assert len(kept) == 1
+        assert kept[0].download_link == "https://dood.to/d/e5"
+        assert kept[0].download_links[0]["label"].startswith("2x5 ")
+        assert filter_by_episode([sr], 2, 4) == []
+
+    def test_a_movie_page_names_no_season(self, mod) -> None:
+        detail = {"s": 0, "streams": [{"stream": "https://voe.sx/e/a"}]}
+
+        sr = self._plugin(mod)._build_search_result(self._ENTRY, detail)
+
+        assert "season" not in sr.metadata
+        assert "episode" not in sr.metadata
+
+    def test_an_orphan_mirror_does_not_claim_the_episode(self, mod) -> None:
+        """The page names episode 2 only; its unlabelled link is no E01."""
+        detail = {
+            "tv": 1,
+            "s": 1,
+            "streams": [
+                {"stream": "https://voe.sx/e/e2", "e": 2},
+                {"stream": "https://dood.to/d/orphan"},
+            ],
+        }
+
+        sr = self._plugin(mod)._build_search_result(
+            self._ENTRY, detail, season=1, episode=1
+        )
+
+        assert "episode" not in sr.metadata
+        assert filter_by_episode([sr], 1, 1) == []
 
     def test_deleted_streams_are_skipped(self, mod) -> None:
         detail = {
