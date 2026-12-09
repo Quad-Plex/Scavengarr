@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 from urllib.parse import urlparse
 
 from scavengarr.domain.plugins.base import SearchResult
@@ -24,6 +25,7 @@ from scavengarr.infrastructure.plugins.categories import (
     filter_by_category,
     served_category,
 )
+from scavengarr.infrastructure.plugins.episodes import episode_label
 from scavengarr.infrastructure.plugins.httpx_base import HttpxPluginBase
 
 PAGE_SIZE = 20
@@ -81,15 +83,79 @@ def detect_category(movie: dict) -> int:
     return 2000
 
 
+def _stream_url(stream: dict) -> str:
+    """The stream's URL, with a protocol-relative one made absolute."""
+    url = stream.get("stream", "")
+    if url.startswith("//"):
+        return f"https:{url}"
+    return url
+
+
+def _page_number(value: object) -> int | None:
+    """The page's ``s`` or ``e`` value as an int; ``None`` when it names none.
+
+    The API sends ints today; a float or a numeric string is read too.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _page_season(detail: dict | None) -> int | None:
+    """The detail's ``s`` field as an int; ``None`` when it names none."""
+    if not detail:
+        return None
+    return _page_number(detail.get("s"))
+
+
+def _kept_release(streams: list[dict], url: str, episode: int | None) -> str:
+    """The release of the stream behind the kept link *url*."""
+    for stream in streams:
+        if _stream_url(stream) != url or stream.get("deleted") == 1:
+            continue
+        stream_episode = _page_number(stream.get("e"))
+        if episode is not None and stream_episode not in (None, episode):
+            continue
+        return str(stream.get("release") or "").strip()
+    return ""
+
+
+def _labelled_stream_link(
+    url: str, release: str, season: int | None, episode: int | None
+) -> dict[str, str]:
+    """A download link, labelled with its episode when the page names one."""
+    hoster = domain_from_url(url)
+    label = f"{hoster}: {release}" if release else hoster
+    if season is not None and episode is not None:
+        return {
+            "hoster": label,
+            "link": url,
+            "label": episode_label(season, episode, label),
+        }
+    return {"hoster": label, "link": url}
+
+
 def collect_streams(
     streams: list[dict],
     *,
     episode: int | None = None,
+    season: int | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """Deduplicate streams and return (first_link, download_links).
 
     Skips streams marked as deleted.  When *episode* is given, only
-    streams whose ``e`` field matches are included.
+    streams whose ``e`` field matches are included.  With *season* too,
+    a stream that names its episode is labelled ``<season>x<episode>
+    <hoster label>``: the Stremio episode filter keeps a series result by
+    its link labels, so an unlabelled season page would be dropped for
+    every episode request.  A stream without an ``e`` stays unlabelled.
     """
     download_links: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -101,19 +167,18 @@ def collect_streams(
             continue
 
         # Episode filter
-        if episode is not None:
-            stream_ep = stream.get("e")
-            if stream_ep is not None and int(stream_ep) != episode:
-                continue
+        stream_episode = _page_number(stream.get("e"))
+        if (
+            episode is not None
+            and stream_episode is not None
+            and stream_episode != episode
+        ):
+            continue
 
-        stream_url = stream.get("stream", "")
+        stream_url = _stream_url(stream)
         release = (stream.get("release") or "").strip()
         if not stream_url:
             continue
-
-        # Normalize protocol-relative URLs (e.g. //streamtape.com/...)
-        if stream_url.startswith("//"):
-            stream_url = f"https:{stream_url}"
 
         # Reject non-HTTP URLs (API sometimes returns garbage like "http-equiv=")
         if not stream_url.startswith(("http://", "https://")):
@@ -124,9 +189,9 @@ def collect_streams(
             continue
         seen.add(dedup_key)
 
-        hoster = domain_from_url(stream_url)
-        label = f"{hoster}: {release}" if release else hoster
-        download_links.append({"hoster": label, "link": stream_url})
+        download_links.append(
+            _labelled_stream_link(stream_url, release, season, stream_episode)
+        )
 
         if not first_link:
             first_link = stream_url
@@ -310,18 +375,29 @@ class DataApiPluginBase(HttpxPluginBase):
         year = browse_entry.get("year")
         slug = browse_entry.get("slug", "")
 
-        # Season filter: detail `s` field indicates the season number
-        if season is not None and detail:
-            detail_season = detail.get("s")
-            if detail_season is not None and int(detail_season) != season:
-                return None
+        # The page's season (`s`): the season filter, and the number the
+        # links are labelled with (the request's stands in when it names none)
+        page_season = _page_season(detail)
+        if season is not None and page_season is not None and page_season != season:
+            return None
+
+        if season is not None and detail and page_season is None:
+            self._log.info(
+                f"{self.name}_season_not_named",
+                movie_id=movie_id,
+                season=season,
+            )
 
         # Collect streams from detail data
         streams = detail.get("streams", []) if detail else []
         if not isinstance(streams, list) or not streams:
             return None
 
-        first_link, download_links = collect_streams(streams, episode=episode)
+        first_link, download_links = collect_streams(
+            streams,
+            episode=episode,
+            season=page_season if page_season is not None else season,
+        )
         if not first_link:
             return None
 
@@ -334,7 +410,25 @@ class DataApiPluginBase(HttpxPluginBase):
         )
 
         meta = extract_metadata(detail, browse_entry)
-        first_release = (streams[0].get("release") or "").strip()
+        # The release behind the kept link, not the page's first stream:
+        # the row title and its quality parsing name the requested episode
+        first_release = _kept_release(streams, first_link, episode)
+
+        metadata: dict[str, Any] = {
+            "genres": meta["genres"],
+            "rating": meta["rating"],
+            "imdb_id": meta["imdb_id"],
+            "runtime": meta["runtime"],
+            "year": str(year) if year else "",
+            f"{self.name}_id": movie_id,
+        }
+        # The numbers the page names: the Stremio episode filter reads these
+        # ints before guessing from the title. A labelled link means the page
+        # named that episode; an orphan mirror cannot claim the request's.
+        if season is not None and page_season is not None:
+            metadata["season"] = page_season
+        if episode is not None and any("label" in link for link in download_links):
+            metadata["episode"] = episode
 
         return SearchResult(
             title=display_title,
@@ -345,14 +439,7 @@ class DataApiPluginBase(HttpxPluginBase):
             category=category,
             release_name=first_release or None,
             description=meta["description"] or None,
-            metadata={
-                "genres": meta["genres"],
-                "rating": meta["rating"],
-                "imdb_id": meta["imdb_id"],
-                "runtime": meta["runtime"],
-                "year": str(year) if year else "",
-                f"{self.name}_id": movie_id,
-            },
+            metadata=metadata,
         )
 
     async def _process_entry(

@@ -602,19 +602,20 @@ class MegakinoPlugin(HttpxPluginBase):
         if not query:
             return []
 
-        # Each hit costs a detail page and its player: scrape real matches only
+        # Each hit costs a detail page and its player: scrape real matches only.
+        # The site has one page per season, and the hit limit keeps three, so
+        # another season's page is dropped before the limit can fill with it.
+        hits = await self._search_all_pages(query)
+        if season is not None:
+            hits = [
+                r for r in hits if not _other_season(str(r.get("title", "")), season)
+            ]
         all_items = relevant_hits(
-            await self._search_all_pages(query),
+            hits,
             query,
             hit_title,
             limit=SINGLE_TITLE_HITS if season is not None else None,
         )
-        if season is not None:
-            all_items = [
-                r
-                for r in all_items
-                if not _other_season(str(r.get("title", "")), season)
-            ]
         if not all_items:
             return []
 

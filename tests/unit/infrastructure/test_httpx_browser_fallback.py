@@ -170,7 +170,9 @@ class TestResolveOwnLinks:
     async def test_resolves_own_host_and_keeps_others(self) -> None:
         plugin = _Plugin()
 
-        async def _resolve(url: str, *, context: str = "") -> str | None:
+        async def _resolve(
+            url: str, *, context: str = "", referer: str = ""
+        ) -> str | None:
             return {
                 "https://cf.example/external/a": "https://filecrypt.cc/Container/a",
             }.get(url)

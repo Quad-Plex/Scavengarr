@@ -13,6 +13,7 @@ import pytest
 import respx
 
 from scavengarr.infrastructure.plugins import data_api
+from scavengarr.infrastructure.stremio.episode_filter import filter_by_episode
 
 _PLUGIN_PATH = Path(__file__).resolve().parents[3] / "plugins" / "megakino_to.py"
 
@@ -260,6 +261,32 @@ class TestCollectStreams:
         assert len(links) == 1
         assert "ep1" in first
 
+    def test_links_are_labelled_with_the_episode(self, mod) -> None:
+        """The Stremio episode filter keeps a series result by its labels."""
+        streams = [{"stream": "https://dood.to/d/e5", "release": "S01E05", "e": 5}]
+        _, links = data_api.collect_streams(streams, season=1, episode=5)
+        assert links[0]["label"].startswith("1x5 ")
+
+    def test_a_season_request_labels_each_stream_with_its_episode(self, mod) -> None:
+        streams = [
+            {"stream": "https://dood.to/d/e5", "release": "S01E05", "e": 5},
+            {"stream": "https://dood.to/d/e6", "release": "S01E06", "e": 6},
+        ]
+        _, links = data_api.collect_streams(streams, season=1)
+        assert [link["label"].split(" ")[0] for link in links] == ["1x5", "1x6"]
+
+    def test_a_stream_without_an_episode_is_not_labelled(self, mod) -> None:
+        """An orphan mirror cannot claim the requested episode."""
+        streams = [{"stream": "https://dood.to/d/x", "release": "R1"}]
+        _, links = data_api.collect_streams(streams, season=1, episode=1)
+        assert "label" not in links[0]
+
+    def test_a_float_episode_is_read(self, mod) -> None:
+        """The API sends ints; a float must not silently unlabel the page."""
+        streams = [{"stream": "https://dood.to/d/e5", "release": "S01E05", "e": 5.0}]
+        _, links = data_api.collect_streams(streams, season=1, episode=5)
+        assert links[0]["label"].startswith("1x5 ")
+
     def test_empty_streams(self, mod) -> None:
         first, links = data_api.collect_streams([])
         assert first == ""
@@ -393,6 +420,40 @@ class TestMegakinoToSearch:
         assert len(links) == 2
         for link in links:
             assert "ep1" in link["link"]
+            assert link["label"].startswith("1x1 ")
+        assert results[0].metadata["season"] == 1
+        assert results[0].metadata["episode"] == 1
+
+    @pytest.mark.asyncio
+    async def test_episode_result_survives_the_stremio_episode_filter(
+        self, mod
+    ) -> None:
+        """A season page used to be dropped for every episode request: its
+        links named no episode, so only hosters outside the filter showed."""
+        p = _make_plugin(
+            mod,
+            browse_resp=_TV_BROWSE_RESPONSE,
+            detail_resp=_TV_DETAIL_RESPONSE,
+        )
+        results = await p.search("Breaking Bad", season=1, episode=1)
+        kept = filter_by_episode(results, 1, 1)
+        assert [r.title for r in kept] == [results[0].title]
+        assert [link["label"] for link in kept[0].download_links] == [
+            "1x1 voe: Breaking.Bad.S01E01",
+            "1x1 dood: Breaking.Bad.S01E01",
+        ]
+        assert filter_by_episode(results, 1, 2) == []
+
+    @pytest.mark.asyncio
+    async def test_episode_request_excludes_another_seasons_page(self, mod) -> None:
+        """A page naming another season must not label its streams with the
+        requested episode."""
+        p = _make_plugin(
+            mod,
+            browse_resp=_TV_BROWSE_RESPONSE,
+            detail_resp=_TV_DETAIL_RESPONSE,
+        )
+        assert await p.search("Breaking Bad", season=2, episode=1) == []
 
     @pytest.mark.asyncio
     async def test_season_filter_excludes_wrong_season(self, mod) -> None:

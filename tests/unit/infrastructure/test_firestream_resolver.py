@@ -83,6 +83,23 @@ class TestFirestreamResolver:
         assert json.loads(api.calls.last.request.content) == {"blob": _BLOB}
 
     @respx.mock
+    async def test_relative_signed_url_joined_with_page(self) -> None:
+        """The API answers a root-relative playlist path; check_playable raised
+        "unknown url type" on it. It plays on the host that served the page."""
+        relative = "/playback/aGVsbG8td29ybGQtc2lnbmVkLXRva2Vu/hd/video.m3u8?e=1&s=x"
+        _mock_embed(_page())
+        respx.post(_RESOLVE).respond(
+            200, json={"signedVideoUrl": relative, "playbackFormat": "hls"}
+        )
+
+        async with httpx.AsyncClient() as client:
+            result = await FirestreamResolver(http_client=client).resolve(_EMBED)
+
+        assert result is not None
+        assert result.video_url == f"https://firestream.site{relative}"
+        assert result.is_hls is True
+
+    @respx.mock
     async def test_dead_file(self) -> None:
         _mock_embed("Not found", status=404)
 

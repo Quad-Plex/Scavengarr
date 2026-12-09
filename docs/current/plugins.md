@@ -138,7 +138,7 @@ There is no generic stage engine: each plugin runs its stages inside `search()`.
 A typical search fetches the result pages, keeps the relevant hits, fetches their detail pages in parallel and builds one result per detail page.
 A JSON API that answers with links needs one stage; a site with redirect or embed pages needs more.
 The mediathek plugin needs one: its API answers with the broadcasters' own files, which need no hoster page ([The mediathek plugin](#the-mediathek-plugin)).
-aniworld's `/ajax/search` answers an empty body for a keyword with an apostrophe, so a title with one was searched as no hits. The plugin retries the longest run of words without an apostrophe (`Apostrophe's Title` becomes `Title`); `relevant_hits()` still filters the site's hits with the original query.
+aniworld's former `/ajax/search` answered an empty body for a keyword with an apostrophe, so a title with one was searched as no hits. The plugin retries the longest run of words without an apostrophe (`Apostrophe's Title` becomes `Title`); the 2026-12 `GET /api/search/suggest` answers such a keyword, so the retry stays as a fallback for a mirror still on the old theme. `relevant_hits()` still filters the site's hits with the original query.
 Link validation runs after the plugin, outside it.
 
 ```mermaid
@@ -238,7 +238,7 @@ Each entry is one broadcast with the broadcaster's own files: a result links the
 
 ### Link-outs and the sto gate
 
-Some sites list hoster links as link-outs on their own host (`/redirect/<hash>`, `/external/<hash>`, sto's `/r?t=<token>`).
+Some sites list hoster links as link-outs on their own host (`/redirect/<hash>`, `/external/<hash>`, sto's and aniworld's `/r?t=<token>`).
 The httpx base follows a link-out to its first off-site `Location` and drops a link that never leaves the site.
 serienfans and filmfans let only about one link-out through per 2 s, so their searches keep the link-outs and a grab resolves one release's (`resolve_download()`, [Grab-time resolution](torznab-and-crawljobs.md#grab-time-resolution)).
 sto redirects a link-out only when it is opened from the episode page that lists it, so it sends that page as `Referer`.

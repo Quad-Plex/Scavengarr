@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "scavengarr"
-version = "0.6.1"
+version = "0.6.2"
 description = "Self-hosted Stremio addon and Torznab indexer for Prowlarr, Sonarr and Radarr"
 packages = [{include = "scavengarr", from = "src"}]
 
@@ -13,14 +13,14 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry.dependencies]
 python = ">=3.12,<3.15"
-fastapi = ">=0.142.2,<0.163.0"
-uvicorn = "^0.54.0"
+fastapi = ">=0.142.2,<0.166.0"
+uvicorn = ">=0.54,<0.56"
 patchright = "^1.63"
 structlog = "^26.1.0"
 diskcache = "^5.6.3"
 pydantic-settings = "^2.15.0"
 python-dotenv = "^1.2.4"
-httpx = { version = "^0.28.1", extras = ["http2"] }
+httpx = { version = ">=0.28.1,<0.30.0", extras = ["http2"] }
 redis = "^8.1.0"
 guessit = "^4.4.0"
 pyyaml = "^6.0"
@@ -36,7 +36,7 @@ opentelemetry-exporter-otlp-proto-http = "^1.45.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.2"
-ruff = "0.17.4"
+ruff = "0.17.6"
 pre-commit = "^4.5.1"
 respx = "^0.23.1"
 pytest-cov = "^7.0.0"
