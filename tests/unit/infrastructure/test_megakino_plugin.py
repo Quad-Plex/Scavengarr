@@ -1029,6 +1029,29 @@ class TestLooseMatches:
         scraped = [c.args[0]["url"] for c in plugin._scrape_detail.await_args_list]
         assert scraped == ["https://site.example/1"]
 
+    async def test_another_seasons_page_does_not_fill_the_hit_limit(self) -> None:
+        """One page per season: three wrong-season pages must not fill the
+        three-hit limit and hide the requested season behind it."""
+        plugin = _make_plugin()
+        plugin._ensure_client = AsyncMock()
+        plugin._verify_domain = AsyncMock()
+        plugin._ensure_token = AsyncMock()
+        plugin._search_all_pages = AsyncMock(
+            return_value=[
+                {"title": "Dark - 3 Staffel", "url": "https://site.example/3"},
+                {"title": "Dark - 2 Staffel", "url": "https://site.example/2"},
+                {"title": "Dark - 4 Staffel", "url": "https://site.example/4"},
+                {"title": "Dark - 1 Staffel", "url": "https://site.example/1"},
+            ]
+        )
+        plugin._scrape_detail = AsyncMock(return_value=None)
+
+        await plugin.search("Dark", season=1)
+
+        scraped = [c.args[0]["url"] for c in plugin._scrape_detail.await_args_list]
+        assert "https://site.example/1" in scraped
+        assert not [url for url in scraped if url.rsplit("/", 1)[-1] in ("2", "3", "4")]
+
     async def test_season_request_scrapes_the_exact_hit_only(self) -> None:
         plugin = _make_plugin()
         plugin._ensure_client = AsyncMock()
