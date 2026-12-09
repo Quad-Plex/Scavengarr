@@ -2,21 +2,15 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
-## Unreleased (staging)
+## v0.6.2 - 2026-12-10
 
-Plugins: the `/data` API plugins (megakino_to, movie4k) label a season page's links with their episode, so a Stremio episode request keeps them instead of dropping every result.
+Plugins: the `/data` API plugins (megakino_to, movie4k) label a season page's links with their episode, so a Stremio episode request keeps them; aniworld follows its 2026-12 rebuild, with a JSON search API, a new theme and play tokens resolved in the session that read the page; megakino drops another season's page before its hit limit. Resolvers: firestream makes a root-relative `signedVideoUrl` absolute. Tests are stable under `-n 8`, the image build time follows `SOURCE_DATE_EPOCH`, and Dependabot also updates indirect pip dependencies.
 
 ### Fixed: megakino_to and movie4k Deliver Their Episodes
 
 - A Stremio episode request returned nothing from either `/data` API plugin: a season page's links carried no episode label (`1x1`) and the result no `season`/`episode` metadata, and the episode filter keeps a season page only through those labels, so it dropped every result (measured: 71 and 69 results dropped, none delivered).
 - `collect_streams()` now labels a stream that names its episode `<season>x<episode> <hoster label>` (through `episode_label()`) and leaves a stream without an `e` unlabelled, so an orphan mirror cannot claim the requested episode; `_build_search_result()` reads the season from the detail's `s` field, records the page's `season` and the episode its labelled links name in the metadata, and takes `release_name` from the stream behind the kept link instead of the page's first stream. A page that names no season on an episode request logs `<plugin>_season_not_named`.
 - Tests: `test_megakino_to.py` (an episode label, a stream without `e` unlabelled, a float `e`, a season request labelling each stream, the filter keeping the result and narrowing it to its episode, another season's page still excluded) and `test_movie4k.py` (a movie page naming no season, an orphan mirror claiming no episode, the same round trip).
-
----
-
-## Unreleased (staging)
-
-Plugins: aniworld follows its 2026-12 rebuild, with a JSON search API, a new theme and play tokens resolved in the session that read the page; `_resolve_own_links()` sends a `Referer` for a site that redirects a link-out only from the page that lists it.
 
 ### Fixed: aniworld Follows the 2026-12 Rebuild
 
@@ -25,6 +19,24 @@ Plugins: aniworld follows its 2026-12 rebuild, with a JSON search API, a new the
 - Episode pages list the hosters as `button[data-play-url]` with `data-provider-name` and `data-track-key` (the former `li[data-lang-key][data-link-target]` is still read). The site answers that `/r?t=` token with a 302 only to a client holding its session and opening it from the episode page — the hoster resolvers' own client got a DDoS-Guard 403 — so the plugin resolves the token in-session through the base's `_resolve_own_links()` and the result carries the hoster URL; a token that does not resolve is dropped rather than handed to the player. The link validator checks the hoster URL like any other, so dead embeds still fall out.
 - `_resolve_own_links()` takes an optional `referer`, sent with every link-out request, and its docstring no longer names aniworld's cache key as the example.
 - Tests: `test_aniworld_plugin.py` (the suggest query, both link forms, the new detail and episode markup, the former layout still parsed, a token resolved to its hoster with the episode page as `Referer`, a refused token dropped, the track deciding the language, an empty and an HTML answer), `test_real_pages.py` and `test_anime_offsets_probe.py` against pages captured from the new site, the probe reading the new theme's heading and the hit's own path; `tests/fixtures/html/aniworld/` is refreshed, its csrf and play tokens replaced by placeholders.
+
+### Fixed: megakino Keeps the Requested Season in Reach
+
+- A season request to megakino returned nothing while a plain search returned the season pages: the site has one page per season and the title names it, but the season filter ran after `relevant_hits()` had already kept three hits, so three pages of other seasons could fill the limit and the requested season was never scraped.
+- The plugin now drops another season's page (`_other_season()`) from the search hits before `relevant_hits()` applies the hit limit.
+- Tests: `test_megakino_plugin.py` (`test_another_seasons_page_does_not_fill_the_hit_limit`: three wrong-season pages do not hide the requested season; the test fails without the change).
+
+### Fixed: firestream Plays a Root-Relative Playlist
+
+- The firestream resolve API can answer `signedVideoUrl` as a root-relative path; the resolver handed that path to the player, and `check_playable` failed on it with "unknown url type".
+- `FirestreamResolver` now joins a `signedVideoUrl` without a scheme with the URL of the page that served the token (the host that accepts it), and its `firestream_resolved` debug line records `relative`.
+- Tests: `test_firestream_resolver.py` (`test_relative_signed_url_joined_with_page`).
+
+### Changed: Test Stability, Reproducible Build Time and Dependabot
+
+- Tests: the load-sensitive tests no longer depend on wall-clock bounds, 2 tests that broke under `-n 8` wait on events instead of timing, and the tracing-off telemetry test gives its child process the `src` path.
+- Build: the image build time comes from `SOURCE_DATE_EPOCH` when it is set.
+- Dependabot also updates indirect pip dependencies; 3 minor-and-patch group updates are merged (PR #28, #29, #30).
 
 ---
 
