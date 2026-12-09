@@ -9,7 +9,8 @@ Resolution strategy (port of JD2 ``FirestreamTo``):
    ``completed`` (otherwise the hoster is still processing the upload).
 3. POST ``{"blob": <script id="token-blob">}`` to
    ``/api/videos/{id}/resolve`` on the host that served the page (the token
-   is rejected elsewhere) → ``signedVideoUrl``, an HLS playlist.
+   is rejected elsewhere) → ``signedVideoUrl``, an HLS playlist; the API
+   may answer a root-relative path, joined with the page URL.
 
 Playback needs no headers.
 """
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import structlog
@@ -105,7 +106,12 @@ class FirestreamResolver:
         signed = await self._signed_url(page.url, file_id, token.group(1).strip())
         if not signed:
             return None
-        log.debug("firestream_resolved", file_id=file_id, url=signed[:80])
+        relative = not urlparse(signed).scheme
+        if relative:
+            signed = urljoin(str(page.url), signed)
+        log.debug(
+            "firestream_resolved", file_id=file_id, url=signed[:80], relative=relative
+        )
         return ResolvedStream(
             video_url=signed,
             is_hls=".m3u8" in signed,
