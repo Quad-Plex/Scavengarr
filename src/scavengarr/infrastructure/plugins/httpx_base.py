@@ -174,8 +174,8 @@ class HttpxPluginBase:
         """Inject the app's cache for every httpx plugin.
 
         A plugin keeps what it reads once for many requests under a key
-        of its own (``aniworld:episodes:v1:<slug>``); ``None`` (tests,
-        no cache) makes it read anew every time.
+        of its own (``<plugin>:episodes:<version>:<slug>``); ``None``
+        (tests, no cache) makes it read anew every time.
         """
         HttpxPluginBase._cache = cache
 
@@ -776,6 +776,8 @@ class HttpxPluginBase:
         self,
         links: list[dict[str, str]],
         sem: asyncio.Semaphore | None = None,
+        *,
+        referer: str = "",
     ) -> list[dict[str, str]]:
         """Replace link-out URLs on the plugin's own host by their targets.
 
@@ -784,7 +786,9 @@ class HttpxPluginBase:
         downstream (link validation, JDownloader) can follow them, so they are
         resolved here; links that do not resolve are dropped. Links on other
         hosts are kept as they are. At most ``_max_concurrent`` redirects run
-        at once (*sem* shares that bound across calls).
+        at once (*sem* shares that bound across calls). *referer* goes with
+        each request for a site that redirects a link-out only when it is
+        opened from the page that lists it.
         """
         own_host = urlparse(self.base_url).hostname
         bound = sem or self._new_semaphore()
@@ -794,7 +798,9 @@ class HttpxPluginBase:
             if urlparse(url).hostname != own_host:
                 return link
             async with bound:
-                target = await self._resolve_redirect(url, context="link")
+                target = await self._resolve_redirect(
+                    url, context="link", referer=referer
+                )
             return {**link, "link": target} if target else None
 
         resolved = await asyncio.gather(*(_one(link) for link in links))

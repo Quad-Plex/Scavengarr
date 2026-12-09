@@ -975,7 +975,7 @@ class TestOwnLinkResolutionBound:
         in_flight = 0
         peak = 0
 
-        async def _redirect(url: str, context: str = "") -> str:
+        async def _redirect(url: str, context: str = "", referer: str = "") -> str:
             nonlocal in_flight, peak
             in_flight += 1
             peak = max(peak, in_flight)

@@ -14,6 +14,20 @@ Plugins: the `/data` API plugins (megakino_to, movie4k) label a season page's li
 
 ---
 
+## Unreleased (staging)
+
+Plugins: aniworld follows its 2026-12 rebuild, with a JSON search API, a new theme and play tokens resolved in the session that read the page; `_resolve_own_links()` sends a `Referer` for a site that redirects a link-out only from the page that lists it.
+
+### Fixed: aniworld Follows the 2026-12 Rebuild
+
+- aniworld rebuilt its frontend in 2026-12 (its last result reached the plugin on 2026-11-29): the search moved from `POST /ajax/search` (now 404) to `GET /api/search/suggest?term=`, which answers `{"shows": [{"name", "url", "year"}], "episodes": …}`, and series pages moved from `/anime/stream/<slug>` to `/anime/<slug>` (the former path still redirects). The plugin asks the suggest API for the shows; both link forms are accepted.
+- Detail pages: the plot is the text of `[data-desc-body]` inside `p.series-desc` (`.seri_des` before), genres are `a.series-genre-tag`, the cover is the hero's `img[data-src]` under `/media/images/channel/` (`og:image` is the backdrop) and the first episode is `a.series-play-btn`. A season page lists `tr.episode-row` rows with `.episode-number-cell`, `.episode-title-ger` and `.episode-title-eng`; the episode index skips `staffel-0` (the site's specials) and reads `staffel-1` for a nav that lists nothing else.
+- Episode pages list the hosters as `button[data-play-url]` with `data-provider-name` and `data-track-key` (the former `li[data-lang-key][data-link-target]` is still read). The site answers that `/r?t=` token with a 302 only to a client holding its session and opening it from the episode page — the hoster resolvers' own client got a DDoS-Guard 403 — so the plugin resolves the token in-session through the base's `_resolve_own_links()` and the result carries the hoster URL; a token that does not resolve is dropped rather than handed to the player. The link validator checks the hoster URL like any other, so dead embeds still fall out.
+- `_resolve_own_links()` takes an optional `referer`, sent with every link-out request, and its docstring no longer names aniworld's cache key as the example.
+- Tests: `test_aniworld_plugin.py` (the suggest query, both link forms, the new detail and episode markup, the former layout still parsed, a token resolved to its hoster with the episode page as `Referer`, a refused token dropped, the track deciding the language, an empty and an HTML answer), `test_real_pages.py` and `test_anime_offsets_probe.py` against pages captured from the new site, the probe reading the new theme's heading and the hit's own path; `tests/fixtures/html/aniworld/` is refreshed, its csrf and play tokens replaced by placeholders.
+
+---
+
 ## v0.6.1 - 2026-11-19
 
 Plugins: hdfilme and streamcloud follow their 2026-11 layouts and open a title by its TMDB id, streamkiste follows its Next.js front end, and aniworld searches a keyword with an apostrophe. Stremio: a vetted original-language title is searched, HLS segments answer the player's byte range (the desktop app's mpv stalled without it), gateway errors 502 and 504 are retried, the measured bitrate ranks and labels a stream, a site's link flood no longer hides another hoster, and stub files below `stremio.min_stream_size_mb` are dropped. Security: filelock and virtualenv, development tools only, are updated for 27 Dependabot alerts.

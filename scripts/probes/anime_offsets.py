@@ -68,6 +68,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urljoin
 
 import httpx
 import structlog
@@ -670,12 +671,21 @@ def spread(items: list[Any], count: int) -> list[Any]:
 class _Heading:
     """A series page's own name: its heading."""
 
+    # The 2026-12 theme's heading, then the former one's
+    _SELECTORS = ("h1.series-hero__title", 'h1[itemprop="name"] span')
+
     def __init__(self) -> None:
         self.text = ""
 
     def feed(self, html: str) -> None:
-        node = LexborHTMLParser(html).css_first('h1[itemprop="name"] span')
-        self.text = node.text(strip=True) if node is not None else ""
+        tree = LexborHTMLParser(html)
+        for selector in self._SELECTORS:
+            node = tree.css_first(selector)
+            text = node.text(strip=True) if node is not None else ""
+            if text:
+                self.text = text
+                return
+        self.text = ""
 
 
 async def site_index(
@@ -689,9 +699,10 @@ async def site_index(
     or a series page."""
     names = type(plugin)._locate_episode.__globals__
     titles: list[str] = []
+    series = f"{plugin.base_url}/anime/{slug}" if slug is not None else ""
     if slug is None:
         hits = relevant_hits(
-            await plugin._ajax_search(query),
+            await plugin._suggest_search(query),
             query,
             hit_title,
             limit=SINGLE_TITLE_HITS,
@@ -699,8 +710,11 @@ async def site_index(
         if not hits:
             return None
         titles = [hit_title(hit) for hit in hits]
-        slug = str(hits[0]["link"]).rstrip("/").rsplit("/", 1)[-1]
-    series = f"{plugin.base_url}/anime/stream/{slug}"
+        link = str(hits[0]["link"]).rstrip("/")
+        # the hit's own path (``/anime/<slug>``; the former
+        # ``/anime/stream/<slug>`` only redirects there)
+        series = urljoin(plugin.base_url, link)
+        slug = series.rsplit("/", 1)[-1]
     resp = await plugin._safe_fetch(series, context="detail_page")
     if resp is None:
         return None
@@ -709,7 +723,7 @@ async def site_index(
     rows = await episode_index(
         cache=None,
         key=f"probe:{slug}",
-        seasons=detail.seasons or [1],
+        seasons=[number for number in detail.seasons if number >= 1] or [1],
         season_url=lambda number: f"{series}/staffel-{number}",
         fetch_html=plugin._season_html,
         selectors=names["_ROW_SELECTORS"],
