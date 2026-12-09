@@ -13,6 +13,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
+from urllib.parse import urlparse
 
 import structlog
 from patchright.async_api import Locator, Page
@@ -51,6 +52,12 @@ _SETTLE_TIMEOUT_MS = 10_000
 
 def _now() -> float:
     return time.monotonic()
+
+
+def _host(page: Page) -> str:
+    """The host of *page*'s URL for the solve logs ("" if it has none)."""
+    url = page.url
+    return urlparse(url).hostname or "" if isinstance(url, str) else ""
 
 
 async def is_challenge_page(page: Page) -> bool:
@@ -163,7 +170,9 @@ async def _solve_altcha_widget(page: Page, form: Locator) -> bool:
     return True
 
 
-async def pass_turnstile_widget(page: Page, *, timeout_ms: int) -> bool:
+async def pass_turnstile_widget(
+    page: Page, *, timeout_ms: int, fast_click: bool = False
+) -> bool:
     """Pass a Turnstile widget embedded in a form, then submit the form.
 
     Sites that gate link-outs (s.to) show the widget in a modal instead of a
@@ -176,6 +185,9 @@ async def pass_turnstile_widget(page: Page, *, timeout_ms: int) -> bool:
     arrived within *timeout_ms*. A widget shown marks the running hoster
     resolution (``mark_resolution_challenge``), its token passes the mark
     (``mark_resolution_passed``): the submit comes only after it.
+
+    *fast_click* ticks the checkbox at once instead of after
+    ``_CLICK_AFTER_S`` (a host known to always need the click).
     """
     if not await page.locator(_WIDGET_TOKEN).count():
         return False
@@ -183,6 +195,7 @@ async def pass_turnstile_widget(page: Page, *, timeout_ms: int) -> bool:
     token = page.locator(_WIDGET_TOKEN).first
     start = _now()
     deadline = start + timeout_ms / 1000
+    click_after_s = 0.0 if fast_click else _CLICK_AFTER_S
     last_click: float | None = None
     while (now := _now()) < deadline:
         if await token.input_value():
@@ -190,26 +203,45 @@ async def pass_turnstile_widget(page: Page, *, timeout_ms: int) -> bool:
             try:
                 altcha = await _solve_altcha_widget(page, form)
             except AltchaError as exc:
-                log.warning("altcha_widget_unsolved", url=page.url, error=str(exc))
+                log.warning(
+                    "altcha_widget_unsolved",
+                    url=page.url,
+                    host=_host(page),
+                    duration_ms=int((_now() - start) * 1000),
+                    reason="failed",
+                    error=str(exc),
+                )
                 raise
             await form.evaluate(_SUBMIT_JS)
             mark_resolution_passed()
             log.info(
                 "turnstile_widget_passed",
                 url=page.url,
+                host=_host(page),
+                duration_ms=int((_now() - start) * 1000),
+                reason="clicked" if last_click is not None else "no_click_needed",
                 clicked=bool(last_click),
                 altcha=altcha,
             )
             return True
         due = last_click is None or now - last_click >= _RECLICK_EVERY_S
-        if now - start >= _CLICK_AFTER_S and due and await _click_checkbox(page):
+        if now - start >= click_after_s and due and await _click_checkbox(page):
             last_click = now
         await page.wait_for_timeout(_POLL_MS)
-    log.info("turnstile_widget_unsolved", url=page.url, timeout_ms=timeout_ms)
+    log.info(
+        "turnstile_widget_unsolved",
+        url=page.url,
+        host=_host(page),
+        duration_ms=int((_now() - start) * 1000),
+        reason="timeout",
+        timeout_ms=timeout_ms,
+    )
     return False
 
 
-async def solve_cloudflare(page: Page, *, timeout_ms: int) -> bool:
+async def solve_cloudflare(
+    page: Page, *, timeout_ms: int, fast_click: bool = False
+) -> bool:
     """Wait for a Cloudflare challenge to clear, clicking Turnstile if needed.
 
     Returns True when the page is (or becomes) a normal page, False when the
@@ -217,6 +249,9 @@ async def solve_cloudflare(page: Page, *, timeout_ms: int) -> bool:
     running hoster resolution (``mark_resolution_challenge``), and once it
     cleared passes the mark (``mark_resolution_passed``); a page without one
     passes nothing.
+
+    *fast_click* ticks the checkbox at once instead of after
+    ``_CLICK_AFTER_S`` (a host known to always need the click).
     """
     if not await is_challenge_page(page):
         return True
@@ -224,18 +259,33 @@ async def solve_cloudflare(page: Page, *, timeout_ms: int) -> bool:
 
     start = _now()
     deadline = start + timeout_ms / 1000
+    click_after_s = 0.0 if fast_click else _CLICK_AFTER_S
     last_click: float | None = None
     while True:
         now = _now()
         if now >= deadline:
-            log.info("cloudflare_unsolved", url=page.url, timeout_ms=timeout_ms)
+            log.info(
+                "cloudflare_unsolved",
+                url=page.url,
+                host=_host(page),
+                duration_ms=int((now - start) * 1000),
+                reason="timeout",
+                timeout_ms=timeout_ms,
+            )
             return False
         due = last_click is None or now - last_click >= _RECLICK_EVERY_S
-        if now - start >= _CLICK_AFTER_S and due and await _click_checkbox(page):
+        if now - start >= click_after_s and due and await _click_checkbox(page):
             last_click = now
         await page.wait_for_timeout(_POLL_MS)
         if not await is_challenge_page(page):
             await _settle(page)
             mark_resolution_passed()
-            log.info("cloudflare_solved", url=page.url, clicked=last_click is not None)
+            log.info(
+                "cloudflare_solved",
+                url=page.url,
+                host=_host(page),
+                duration_ms=int((_now() - start) * 1000),
+                reason="clicked" if last_click is not None else "no_click_needed",
+                clicked=last_click is not None,
+            )
             return True
