@@ -6,7 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -744,7 +744,13 @@ class TestCloudflareBrowserFallback:
             ]
         }
 
-        async def _browser(url: str, *, timeout: float, headers: object = None) -> str:
+        async def _browser(
+            url: str,
+            *,
+            timeout: float,
+            headers: object = None,
+            fast_click: bool = False,
+        ) -> str:
             if "/api/v2/search" in url:
                 return json.dumps(search)
             if "/api/v1/" in url:
@@ -752,6 +758,7 @@ class TestCloudflareBrowserFallback:
             return _MOVIE_PAGE_WITH_INIT
 
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(side_effect=_browser)
         HttpxPluginBase.set_browser_fetcher(fetcher)
         try:

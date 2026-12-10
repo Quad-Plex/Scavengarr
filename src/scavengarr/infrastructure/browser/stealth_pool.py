@@ -26,6 +26,7 @@ from scavengarr.domain.ports.browser_fetcher import (
     BrowserSession,
     ClickThrough,
     Redirect,
+    SolveStats,
 )
 from scavengarr.infrastructure.browser.hardening import block_heavy_resources
 from scavengarr.infrastructure.browser.header_safety import safe_headers
@@ -576,6 +577,7 @@ class StealthPool:
         # The capture states being kept, and when each host's was last
         self._keep_tasks: set[asyncio.Task[None]] = set()
         self._kept: dict[str, float] = {}
+        self._solves: dict[str, SolveStats] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -732,6 +734,7 @@ class StealthPool:
         *,
         timeout: float,
         headers: Mapping[str, str] | None = None,
+        fast_click: bool = False,
     ) -> str | None:
         """Return the body of *url*, solving a Cloudflare challenge first.
 
@@ -763,8 +766,16 @@ class StealthPool:
                         page, url, wait_until="domcontentloaded", timeout_ms=timeout_ms
                     ):
                         return await _fetch_raw(page, url, headers)
-                    if not await solve_cloudflare(page, timeout_ms=timeout_ms):
+                    solved: list[SolveStats] = []
+                    if not await solve_cloudflare(
+                        page, timeout_ms=timeout_ms, fast_click=fast_click, stats=solved
+                    ):
                         return None
+                    host = (urlparse(url).hostname or "").lower()
+                    if solved:
+                        self._solves[host] = solved[-1]
+                    else:
+                        self._solves.pop(host, None)
                     await self._remember(page)
                     return await read_when_settled(
                         page, lambda: _read_body(page, url, headers)
@@ -777,6 +788,10 @@ class StealthPool:
         except PageBusy:
             log.info("stealth_page_busy", url=url)
             return None
+
+    def last_solve(self, host: str) -> SolveStats | None:
+        """Return the stats of the last solve ``fetch_text()`` made for *host*."""
+        return self._solves.get(host.lower())
 
     async def session(self, url: str) -> BrowserSession | None:
         """Return the context's cookies for *url* and the browser's User-Agent.

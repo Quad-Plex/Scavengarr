@@ -827,6 +827,7 @@ class TestJjsBehindCloudflare:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(side_effect=_browser_page)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})

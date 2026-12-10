@@ -713,6 +713,7 @@ def _gated_site(router: respx.MockRouter, *, trusted: str | None) -> None:
 
 def _gate_fetcher(result: ClickThrough | None) -> AsyncMock:
     fetcher = AsyncMock()
+    fetcher.last_solve = MagicMock(return_value=None)
     fetcher.click_through = AsyncMock(return_value=result)
     return fetcher
 
@@ -796,6 +797,7 @@ class TestLinkOutGate:
             return _PASSED
 
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.click_through = AsyncMock(side_effect=_slow_pass)
         _StoPlugin.set_browser_fetcher(fetcher)
 
@@ -1000,6 +1002,7 @@ class TestCloudflareFallback:
         )
         challenge.url = httpx.URL("https://s.to/suche?term=stranger")
         fetcher = AsyncMock()
+        fetcher.last_solve = MagicMock(return_value=None)
         fetcher.fetch_text = AsyncMock(return_value=_SEARCH_HTML)
         monkeypatch.setattr(HttpxPluginBase, "_browser_fetcher", fetcher)
         monkeypatch.setattr(HttpxPluginBase, "_cf_blocked_until", {})

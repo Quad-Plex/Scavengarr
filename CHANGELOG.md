@@ -2,6 +2,26 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
+## v0.6.3 - 2026-12-10
+
+Browser: the Cloudflare and Turnstile solve logs carry `duration_ms`, `host` and `reason`, and a host whose last solve needed a click gets the Turnstile click at once; `hoster_resolve_failed` names its `reason`. Dependencies: 30 minor and patch updates, cryptography 51.0.0 and pyee 14.0.0.
+
+### Added: Measurement Fields on the Cloudflare Logs and a Fast Click
+
+- `cloudflare_solved` and `turnstile_widget_passed` log `duration_ms`, `host`, `reason` and `clicked`; `<plugin>_cloudflare_solved` logs `duration_ms`, `wait_ms`, `queue_wait_ms` and `clicked`.
+- A host whose last solve needed a click gets the Turnstile click at once: `fast_click` travels through `BrowserFetcherPort`, a new `SolveStats` records each solve and `last_solve()` returns the last one of a host.
+- Tests: `test_turnstile_solve_log.py` and `test_g18b_fast_click_port.py`; the plugin tests that fake the fetcher follow the new port signature.
+
+### Added: Failure Reason on `hoster_resolve_failed`
+
+- `hoster_resolve_failed` carries a `reason` field: the last warning event of the resolver, else `no_result`.
+
+### Changed: Dependency Updates
+
+- A Dependabot group of 30 minor and patch updates (PR #36), cryptography 50.0.2 to 51.0.0 (PR #37) and pyee 13.0.1 to 14.0.0 (PR #38); `poetry.lock` only.
+
+---
+
 ## v0.6.2 - 2026-12-10
 
 Plugins: the `/data` API plugins (megakino_to, movie4k) label a season page's links with their episode, so a Stremio episode request keeps them; aniworld follows its 2026-12 rebuild, with a JSON search API, a new theme and play tokens resolved in the session that read the page; megakino drops another season's page before its hit limit. Resolvers: firestream makes a root-relative `signedVideoUrl` absolute. Tests are stable under `-n 8`, the image build time follows `SOURCE_DATE_EPOCH`, and Dependabot also updates indirect pip dependencies.
