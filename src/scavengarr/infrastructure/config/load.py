@@ -23,6 +23,7 @@ _SECTION_KEYS: set[str] = {
     "logging",
     "cache",
     "stremio",
+    "voe",
     "scoring",
     "telemetry",
     "watchdog",

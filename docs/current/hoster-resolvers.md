@@ -28,6 +28,19 @@ A resolver answers in one of three ways:
 
 `build_hoster_resolvers()` in `interfaces/composition.py` creates them, the individual resolvers first, then one `GenericDDLResolver` per `GenericDDLConfig` and one `XFSResolver` per `XFSConfig`.
 
+### VOE mirror pool
+
+`voe.sx` sits behind DDoS-Guard, which answers many VPN/datacenter exits with `403` even though the same link plays from a home line. VOE also publishes rotating mirror frontends on Cloudflare (`goofy-banana.com`, `juliaeachsomeone.com`, …), where the same video ID serves the same player. `VoeResolver` (`infrastructure/hoster_resolvers/voe.py`) keeps a **closed-world** pool of those hosts:
+
+- **Allowlist**: the three seed mirrors plus hosts derived from the bundled `_voe_domains.py` labels; a canonical domain from a live page enters only if it is already allowed. Every host is validated as a DNS name (no IP literals, userinfo, ports or private suffixes), and a page must match the player shape (`MKGMa`, the loader script or a quoted `hls`/`mp4` URL). A `200` challenge page is treated as blocked.
+- **Learning and persistence**: a live mirror page names its canonical domain (`base_domain`/`base`, generic `domain` only as a fallback); the resolver promotes it and stores the ordered pool in the cache under `voe:mirrors:v1`. The three seeds are reserved, so a full learned pool cannot evict the bootstrap.
+- **Healing**: when the known mirrors fail, the request probes two candidates from `_voe_domains.py` synchronously and starts a background window of twelve; a found host is persisted for the next request. `cleanup()` stops a running probe at shutdown.
+- **Verdicts**: a link is dead only when no candidate was blocked and a reachable mirror said `404`/`410`. A blocked primary with no reachable mirror raises `ResolutionUnavailable` (`infrastructure/hoster_resolvers/_errors.py`), which the registry catches by name and does **not** cache dead; the next request retries. Blocked mirrors cool down after two failures, a mirror that 404s every id after three.
+
+The operational knobs are `voe.failure_cooldown_seconds`, `voe.discovery_window` and `voe.embed_deadline_seconds` ([configuration](../reference/configuration.md)); the remaining timeouts and batch sizes are `VoePoolConfig` defaults.
+
+Limit: if every seed and every bundled `.com` candidate are dead, the resolver cannot invent a frontend; voe links answer `ResolutionUnavailable` and are retried, not dead-cached. The bundled domain list is refreshed with Scavengarr.
+
 ### Dispatch
 
 `HosterResolverRegistry.resolve(url, hoster)` (`infrastructure/hoster_resolvers/registry.py`) finds the resolver for a link, `hoster` being the plugin's hint:

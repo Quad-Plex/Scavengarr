@@ -35,6 +35,7 @@ from scavengarr.infrastructure.browser.page_gate import (
 )
 from scavengarr.infrastructure.circuit_breaker import PluginCircuitBreaker
 from scavengarr.infrastructure.hoster_resolvers._domain import extract_domain
+from scavengarr.infrastructure.hoster_resolvers._errors import ResolutionUnavailable
 from scavengarr.infrastructure.hoster_resolvers._verify import (
     PlaybackCheck,
     check_playable,
@@ -905,6 +906,26 @@ class HosterResolverRegistry:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
 
+    def _log_no_verdict(
+        self,
+        exc: PageBusy | ResolutionUnavailable,
+        hoster_name: str,
+        url: str,
+        stage: Any,
+    ) -> None:
+        """Log a no-verdict outcome and set the telemetry stage."""
+        if isinstance(exc, PageBusy):
+            log.info("hoster_resolve_busy", hoster=hoster_name, url=url)
+            stage.outcome = "busy"
+        else:
+            log.info(
+                "hoster_resolve_unavailable",
+                hoster=hoster_name,
+                url=url,
+                reason=str(exc),
+            )
+            stage.outcome = "unavailable"
+
     async def _try_resolver(
         self,
         resolver: HosterResolverPort,
@@ -994,9 +1015,8 @@ class HosterResolverRegistry:
                     challenge=mark.kind,
                 )
                 return stream, cacheable
-            except PageBusy:
-                log.info("hoster_resolve_busy", hoster=hoster_name, url=url)
-                stage.outcome = "busy"
+            except (PageBusy, ResolutionUnavailable) as exc:
+                self._log_no_verdict(exc, hoster_name, url, stage)
                 return None, False
             except (TimeoutError, httpx.TimeoutException):
                 if mark.kind is not None:

@@ -508,6 +508,42 @@ class StremioConfig(BaseModel):
     )
 
 
+class VoeConfig(BaseModel):
+    """VOE mirror-pool tuning (YAML section: voe.*).
+
+    The resolver keeps a closed-world pool of official mirrors. These are the
+    operational knobs; the timeouts and batch sizes stay in the resolver.
+    """
+
+    failure_cooldown_seconds: float = Field(
+        default=3600.0,
+        ge=60.0,
+        le=86_400.0,
+        description=(
+            "How long a mirror that answered blocked (403/5xx, timeout) or "
+            "that 404ed every id stays out of the active pool, in seconds."
+        ),
+    )
+    discovery_window: int = Field(
+        default=12,
+        ge=1,
+        le=50,
+        description=(
+            "How many mirror candidates a background discovery probes when "
+            "the known mirrors fail."
+        ),
+    )
+    embed_deadline_seconds: float = Field(
+        default=5.0,
+        ge=1.0,
+        le=9.0,
+        description=(
+            "Soft deadline for fetching the embed and its mirrors, in "
+            "seconds, before extraction and playback verification."
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class ConfigSource:
     """Where ``load_config`` took a configuration from, for the startup log."""
@@ -706,6 +742,9 @@ class AppConfig(BaseModel):
 
     # Stremio addon configuration (YAML section: stremio.*)
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+
+    # VOE mirror-pool tuning (YAML section: voe.*)
+    voe: VoeConfig = Field(default_factory=VoeConfig)
 
     # Cache (disk-only placeholder) (YAML section: cache.*)
     cache: CacheConfig = Field(default_factory=CacheConfig)

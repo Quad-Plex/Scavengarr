@@ -78,7 +78,10 @@ from scavengarr.infrastructure.hoster_resolvers.vidking import VidkingResolver
 from scavengarr.infrastructure.hoster_resolvers.vidsonic import VidsonicResolver
 from scavengarr.infrastructure.hoster_resolvers.vinovo import VinovoResolver
 from scavengarr.infrastructure.hoster_resolvers.vixeo import VixeoResolver
-from scavengarr.infrastructure.hoster_resolvers.voe import VoeResolver
+from scavengarr.infrastructure.hoster_resolvers.voe import (
+    VoePoolConfig,
+    VoeResolver,
+)
 from scavengarr.infrastructure.hoster_resolvers.xfs import create_all_xfs_resolvers
 from scavengarr.infrastructure.network_probe import NetworkProbe
 from scavengarr.infrastructure.persistence.crawljob_cache import (
@@ -376,6 +379,8 @@ def build_hoster_resolvers(
     stealth_pool: StealthPool | None,
     *,
     clearance_store: ClearanceStore | None = None,
+    cache: CachePort | None = None,
+    voe_config: VoePoolConfig | None = None,
 ) -> list[HosterResolverPort]:
     """The hoster resolvers in registration order.
 
@@ -383,11 +388,12 @@ def build_hoster_resolvers(
     specific resolvers come before the generic XFS and DDL ones.
     ``scripts/generate_resolver_list.py`` lists them in
     ``docs/reference/resolvers.md``. *clearance_store* holds the kept
-    capture state, whose captcha pass tells Filemoon a cold capture.
+    capture state, whose captcha pass tells Filemoon a cold capture. *cache*
+    persists the voe mirror pool; *voe_config* carries its YAML knobs.
     """
     return [
         # Streaming resolvers (extract direct video URLs)
-        VoeResolver(http_client=http_client),
+        VoeResolver(http_client=http_client, cache=cache, config=voe_config),
         StreamtapeResolver(http_client=http_client),
         SuperVideoResolver(http_client=http_client, stealth_pool=stealth_pool),
         DoodStreamResolver(http_client=http_client, stealth_pool=stealth_pool),
@@ -665,7 +671,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     hoster_breaker = PluginCircuitBreaker(failure_threshold=5, cooldown_seconds=60.0)
     state.hoster_resolver_registry = HosterResolverRegistry(
         resolvers=build_hoster_resolvers(
-            state.http_client, state.stealth_pool, clearance_store=clearance_store
+            state.http_client,
+            state.stealth_pool,
+            clearance_store=clearance_store,
+            cache=state.cache,
+            voe_config=VoePoolConfig(
+                failure_cooldown_seconds=config.voe.failure_cooldown_seconds,
+                discovery_window=config.voe.discovery_window,
+                embed_deadline_seconds=config.voe.embed_deadline_seconds,
+            ),
         ),
         http_client=state.http_client,
         resolve_timeout=config.http_timeout_resolve_seconds,

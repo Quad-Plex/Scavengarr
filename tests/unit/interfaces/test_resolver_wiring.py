@@ -13,6 +13,7 @@ from scavengarr.infrastructure.hoster_resolvers.generic_ddl import (
     ALL_DDL_CONFIGS,
     GenericDDLResolver,
 )
+from scavengarr.infrastructure.hoster_resolvers.voe import VoePoolConfig
 from scavengarr.infrastructure.hoster_resolvers.xfs import ALL_XFS_CONFIGS, XFSResolver
 from scavengarr.interfaces.composition import build_hoster_resolvers
 
@@ -76,3 +77,16 @@ async def test_filemoon_reads_the_kept_capture_state() -> None:
 
     (filemoon,) = [r for r in resolvers if r.name == "filemoon"]
     assert getattr(filemoon, "_clearance_store", None) is store
+
+
+async def test_voe_reads_the_mirror_cache_and_config() -> None:
+    cache = cast(object, object())
+    settings = VoePoolConfig(discovery_window=7)
+    async with httpx.AsyncClient() as client:
+        resolvers = build_hoster_resolvers(
+            client, None, cache=cache, voe_config=settings
+        )
+
+    (voe,) = [r for r in resolvers if r.name == "voe"]
+    assert getattr(voe, "_cache", None) is cache
+    assert getattr(voe, "_settings", None) is settings

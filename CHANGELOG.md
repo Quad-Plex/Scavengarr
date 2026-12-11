@@ -2,6 +2,18 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
+## Unreleased
+
+### Added: VOE Mirror Pool
+
+- `voe.sx` is behind DDoS-Guard and answers many VPN/datacenter exits with `403`, while its rotating official Cloudflare mirrors serve the same video IDs. `VoeResolver` retries those mirrors, learns the current canonical domain, and persists a closed-world, host-validated pool in `voe:mirrors:v1`; the three seed mirrors are reserved.
+- A blocked primary with no reachable mirror raises `ResolutionUnavailable`, which the registry catches by name and does not dead-cache; a link is dead only when no candidate was blocked and a reachable mirror said `404`/`410`. Blocked mirrors cool down after two failures, 404-only mirrors after three.
+- When the known mirrors fail, two candidates from `_voe_domains.py` are probed in the request and twelve in a background task stopped by `cleanup()`.
+- Config: `voe.failure_cooldown_seconds`, `voe.discovery_window`, `voe.embed_deadline_seconds`; the generated configuration reference and `data/config.yaml` carry them.
+- Tests: `test_voe_resolver.py`, `test_voe_config.py`, the resolver wiring test and the registry no-dead-cache test.
+
+---
+
 ## v0.6.3 - 2026-12-10
 
 Browser: the Cloudflare and Turnstile solve logs carry `duration_ms`, `host` and `reason`, and a host whose last solve needed a click gets the Turnstile click at once; `hoster_resolve_failed` names its `reason`. Dependencies: 30 minor and patch updates, cryptography 51.0.0 and pyee 14.0.0.

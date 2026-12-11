@@ -25,6 +25,9 @@ class HosterResolverPort(Protocol):
         """Resolve a hoster embed URL to a playable video URL.
 
         Returns None if resolution fails (page offline, extraction broken, etc.).
+        Raises ``ResolutionUnavailable`` when the resolver cannot reach a
+        verdict (blocked page, no mirror reachable, cut attempt): the link is
+        not proven dead, so the registry retries it instead of caching it.
         """
         ...
 
