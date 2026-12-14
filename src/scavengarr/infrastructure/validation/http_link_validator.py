@@ -41,8 +41,10 @@ _UNREACHABLE_HOST_MAX_TTL = 900
 _RATE_LIMITED_HOST_TTL = 60
 _TOO_MANY_REQUESTS = 429
 # Parallel validations per host, so one dead hoster with hundreds of links
-# cannot open hundreds of connections before it is known to be unreachable
-_MAX_CONCURRENT_PER_HOST = 4
+# cannot open hundreds of connections before it is known to be unreachable;
+# 8 lets a large batch's repeated links to one hoster run in parallel, while
+# the validator's global semaphore still bounds the total
+_MAX_CONCURRENT_PER_HOST = 8
 # Expired results are only replaced when the same URL comes again: drop
 # them every N validations so the cache does not grow forever
 _PRUNE_INTERVAL = 1000
