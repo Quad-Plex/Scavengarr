@@ -210,6 +210,38 @@ class TestFilterValidLinks:
             "https://alt.com/dl",
         ]
 
+    async def test_whitespace_primary_link_is_stripped_before_validation(
+        self,
+    ) -> None:
+        engine = _make_engine(validate_links=True)
+        engine._link_validator.validate_batch = AsyncMock(
+            return_value={
+                "https://primary.com/dl": True,
+                "https://alt.com/dl": True,
+            },
+        )
+        results = [
+            _result(
+                download_link="  https://primary.com/dl\n",
+                download_links=[{"hoster": "Dood", "link": "https://alt.com/dl"}],
+            ),
+        ]
+
+        filtered = await engine._filter_valid_links(results)
+
+        assert len(filtered) == 1
+        assert filtered[0].download_link == "https://primary.com/dl"
+        assert filtered[0].validated_links == [
+            "https://primary.com/dl",
+            "https://alt.com/dl",
+        ]
+        validated = engine._link_validator.validate_batch.await_args.args[0]
+        assert len(validated) == 2
+        assert set(validated) == {
+            "https://primary.com/dl",
+            "https://alt.com/dl",
+        }
+
     async def test_empty_results(self) -> None:
         engine = _make_engine(validate_links=True)
         filtered = await engine._filter_valid_links([])
