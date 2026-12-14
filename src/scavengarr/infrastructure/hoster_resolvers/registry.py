@@ -107,6 +107,11 @@ _HLS_CONTENT_TYPES = (
 # production host's cold captures of 13.3 to 17.8 s (2026-10-11)
 _COMPLETION_S = 20.0
 
+# Redirect following and content-type probing say only whether a domain
+# leads to media; a host that takes longer than this is no stream worth
+# holding an answer for (the resolve bound stays for actual resolvers)
+_PROBE_TIMEOUT_S = 3.0
+
 
 def _is_playlist_url(url: str) -> bool:
     return urlparse(url).path.lower().endswith(_PLAYLIST_SUFFIXES)
@@ -1187,10 +1192,14 @@ class HosterResolverRegistry:
 
         if self._http_client is None:
             return None
+        timeout = min(self._resolve_timeout, _PROBE_TIMEOUT_S)
         try:
-            resp = await self._http_client.head(
-                url, follow_redirects=True, timeout=self._resolve_timeout
-            )
+            async with asyncio.timeout(timeout):
+                resp = await self._http_client.head(
+                    url,
+                    follow_redirects=True,
+                    timeout=timeout,
+                )
             final_url = str(resp.url)
             if final_url != url:
                 log.debug(
@@ -1202,7 +1211,7 @@ class HosterResolverRegistry:
                 self._enforce_max_size(self._redirect_cache)
                 self._changes += 1
                 return final_url
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, TimeoutError):
             log.debug("hoster_redirect_timeout", url=url)
         except httpx.HTTPError as exc:
             log.debug("hoster_redirect_http_error", url=url, error=str(exc))
@@ -1225,10 +1234,14 @@ class HosterResolverRegistry:
         if self._http_client is None:
             return None
 
+        timeout = min(self._resolve_timeout, _PROBE_TIMEOUT_S)
         try:
-            resp = await self._http_client.head(
-                url, follow_redirects=True, timeout=self._resolve_timeout
-            )
+            async with asyncio.timeout(timeout):
+                resp = await self._http_client.head(
+                    url,
+                    follow_redirects=True,
+                    timeout=timeout,
+                )
             if resp.status_code >= 400:
                 log.debug(
                     "hoster_probe_refused", hoster=hoster_name, status=resp.status_code
@@ -1259,7 +1272,7 @@ class HosterResolverRegistry:
                     quality=StreamQuality.UNKNOWN,
                 )
 
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, TimeoutError):
             log.debug("hoster_probe_timeout", hoster=hoster_name, url=url)
         except httpx.HTTPError as exc:
             log.debug(

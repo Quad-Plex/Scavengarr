@@ -341,6 +341,40 @@ class TestHosterResolverRegistry:
         assert result is None
 
     @pytest.mark.asyncio
+    async def test_probe_and_redirect_follow_use_the_short_probe_timeout(self) -> None:
+        """A redirect or content-type probe must not hold an answer for the
+        full resolve bound."""
+        response = MagicMock()
+        response.status_code = 200
+        response.headers = {"content-type": "text/html"}
+        response.url = "https://unknown.example/embed"
+        http_client = AsyncMock(spec=httpx.AsyncClient)
+        http_client.head = AsyncMock(return_value=response)
+
+        registry = HosterResolverRegistry(http_client=http_client, resolve_timeout=10.0)
+        assert await registry.resolve("https://unknown.example/e/x") is None
+
+        calls = http_client.head.await_args_list
+        assert len(calls) == 2
+        assert [call.kwargs["timeout"] for call in calls] == [3.0, 3.0]
+
+    @pytest.mark.asyncio
+    async def test_probe_timeout_follows_a_shorter_resolve_bound(self) -> None:
+        response = MagicMock()
+        response.status_code = 200
+        response.headers = {"content-type": "text/html"}
+        response.url = "https://unknown.example/embed"
+        http_client = AsyncMock(spec=httpx.AsyncClient)
+        http_client.head = AsyncMock(return_value=response)
+
+        registry = HosterResolverRegistry(http_client=http_client, resolve_timeout=0.5)
+        assert await registry.resolve("https://unknown.example/e/x") is None
+
+        calls = http_client.head.await_args_list
+        assert len(calls) == 2
+        assert [call.kwargs["timeout"] for call in calls] == [0.5, 0.5]
+
+    @pytest.mark.asyncio
     async def test_hoster_hint_used_when_url_extraction_fails(self) -> None:
         """When URL domain extraction returns empty, the hoster hint is used."""
         resolver = MagicMock()

@@ -259,7 +259,7 @@ The facts a setting's description leaves out, one line per setting:
 
 - `plugins.overrides`: per plugin, `timeout` (httpx plugins only; a Playwright plugin ignores it and logs `plugin_timeout_override_unsupported`), `max_concurrent`, `max_results` and `enabled`; [Plugins](../current/plugins.md#discovery-and-loading) describes how the registry applies them.
 - `http.timeout_seconds`: only requests that set no timeout of their own use it (TMDB lookups, for example); httpx plugins use their `_timeout` (15 s), most hoster resolvers 15 s and link checks `validation_timeout_seconds`.
-- `http.timeout_resolve_seconds`: bounds one hoster resolution (the resolver's whole `resolve()`) and the registry's redirect and content-type requests.
+- `http.timeout_resolve_seconds`: bounds one hoster resolution (the resolver's whole `resolve()`); the registry's redirect and content-type requests end within `min(3 s, this bound)` (redirects included).
 - `http.http2`: off by default because the plugin searches used more CPU with it on the production host (h2 runs in Python) and were not faster.
 - `http.user_agent`: httpx plugins and several hoster resolvers send their own browser User-Agent; a value of your own must keep a contact URL, since Wikidata answers 403 without one.
 - `http.rate_limit_rps`: the starting rate per site; with `rate_limit_adaptive` it rises 10 % with each answer other than a 429, a 503 or a challenge, up to `rate_limit_max_rps`, and halves on a 429 or 503, never below `rate_limit_min_rps`; a timeout changes nothing, and neither does a 429 or 503 that carries a cache-hit header from the CDN (`cf-cache-status` `HIT`, `STALE` or `UPDATING`): it says nothing about the site's load now.

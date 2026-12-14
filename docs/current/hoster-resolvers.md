@@ -40,6 +40,8 @@ A resolver answers in one of three ways:
 6. Without one still it takes the resolver of the plugin's hoster hint, which covers rotating mirror domains.
 7. Without any resolver it probes the URL's content type: a `HEAD` answer below 400 with a `video/*` type or an HLS type becomes a stream of the resolver `direct`. The HLS types (`_HLS_CONTENT_TYPES`) are `application/vnd.apple.mpegurl`, RFC 8216's `audio/mpegurl`, and the older `application/x-mpegurl` and `audio/x-mpegurl`; SRF's and funk's CDNs send `application/x-mpegURL`.
 
+Redirect following (step 5) and the content-type probe (step 7) end within `min(http.timeout_resolve_seconds, 3 s)` (`_PROBE_TIMEOUT_S`), redirects included: a domain that does not answer in that time is no stream worth holding an answer for.
+
 `extract_domain()` (`infrastructure/hoster_resolvers/_domain.py`) gives the second-level domain: `voe` for `https://www.voe.sx/e/abc`.
 A link that reaches the probe for want of a resolver logs `hoster_without_resolver` with its hoster name, never its URL, and is counted per hoster (`unresolved_hosts()`, at most 1,000 names).
 `GET /api/v1/stats/metrics` lists the 20 most frequent under `unresolved_hosters`, which says which resolver to build next; the counts start at zero with every start.

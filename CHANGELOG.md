@@ -7,6 +7,7 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 ### Changed: Faster Hoster Resolution and Link Validation
 
 - Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.
+- Redirect following and content-type probes in the resolver registry end within `min(http.timeout_resolve_seconds, 3 s)` (`_PROBE_TIMEOUT_S`, redirects included), so an unresponsive unknown hoster cannot hold an answer for the full resolve bound.
 
 ---
 
