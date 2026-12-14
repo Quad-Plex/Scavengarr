@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+import respx
 
 from scavengarr.infrastructure.hoster_resolvers.streamtape import (
     StreamtapeResolver,
@@ -224,26 +225,20 @@ class TestStreamtapeResolver:
         assert result is None
 
     @pytest.mark.asyncio
+    @respx.mock
     async def test_cdn_precheck_off_skips_the_head_verification(self) -> None:
         html = """
         <script>
         var x = 'id=abc&expires=1700000000&ip=1.2.3.4&token=TOK'</script>
         """
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.text = html
-        mock_resp.url = "https://streamtape.com/v/abc"
+        respx.get("https://streamtape.com/v/abc").respond(200, text=html)
 
-        client = AsyncMock(spec=httpx.AsyncClient)
-        client.get = AsyncMock(return_value=mock_resp)
-        client.head = AsyncMock(side_effect=AssertionError("HEAD must be skipped"))
-
-        resolver = StreamtapeResolver(http_client=client, cdn_precheck=False)
-        result = await resolver.resolve("https://streamtape.com/v/abc")
+        async with httpx.AsyncClient() as client:
+            resolver = StreamtapeResolver(http_client=client, cdn_precheck=False)
+            result = await resolver.resolve("https://streamtape.com/v/abc")
 
         assert result is not None
         assert "get_video" in result.video_url
-        client.head.assert_not_awaited()
 
 
 _PAGES = Path(__file__).resolve().parents[2] / "fixtures" / "html" / "streamtape"

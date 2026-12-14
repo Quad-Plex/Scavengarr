@@ -340,39 +340,49 @@ class TestHosterResolverRegistry:
 
         assert result is None
 
+    @staticmethod
+    def _timeouts(route: respx.Route) -> list[float]:
+        return [
+            max(call.request.extensions["timeout"].values()) for call in route.calls
+        ]
+
     @pytest.mark.asyncio
+    @respx.mock
     async def test_probe_and_redirect_follow_use_the_short_probe_timeout(self) -> None:
         """A redirect or content-type probe must not hold an answer for the
         full resolve bound."""
-        response = MagicMock()
-        response.status_code = 200
-        response.headers = {"content-type": "text/html"}
-        response.url = "https://unknown.example/embed"
-        http_client = AsyncMock(spec=httpx.AsyncClient)
-        http_client.head = AsyncMock(return_value=response)
+        redirect = respx.head("https://unknown.example/e/x").respond(
+            302, headers={"Location": "https://unknown.example/embed"}
+        )
+        probe = respx.head("https://unknown.example/embed").respond(
+            200, headers={"content-type": "text/html"}
+        )
+        async with httpx.AsyncClient() as client:
+            registry = HosterResolverRegistry(http_client=client, resolve_timeout=10.0)
+            assert await registry.resolve("https://unknown.example/e/x") is None
 
-        registry = HosterResolverRegistry(http_client=http_client, resolve_timeout=10.0)
-        assert await registry.resolve("https://unknown.example/e/x") is None
-
-        calls = http_client.head.await_args_list
-        assert len(calls) == 2
-        assert [call.kwargs["timeout"] for call in calls] == [3.0, 3.0]
+        assert redirect.call_count == 2
+        assert probe.call_count == 2
+        assert self._timeouts(redirect) == [3.0, 3.0]
+        assert self._timeouts(probe) == [3.0, 3.0]
 
     @pytest.mark.asyncio
+    @respx.mock
     async def test_probe_timeout_follows_a_shorter_resolve_bound(self) -> None:
-        response = MagicMock()
-        response.status_code = 200
-        response.headers = {"content-type": "text/html"}
-        response.url = "https://unknown.example/embed"
-        http_client = AsyncMock(spec=httpx.AsyncClient)
-        http_client.head = AsyncMock(return_value=response)
+        redirect = respx.head("https://unknown.example/e/x").respond(
+            302, headers={"Location": "https://unknown.example/embed"}
+        )
+        probe = respx.head("https://unknown.example/embed").respond(
+            200, headers={"content-type": "text/html"}
+        )
+        async with httpx.AsyncClient() as client:
+            registry = HosterResolverRegistry(http_client=client, resolve_timeout=0.5)
+            assert await registry.resolve("https://unknown.example/e/x") is None
 
-        registry = HosterResolverRegistry(http_client=http_client, resolve_timeout=0.5)
-        assert await registry.resolve("https://unknown.example/e/x") is None
-
-        calls = http_client.head.await_args_list
-        assert len(calls) == 2
-        assert [call.kwargs["timeout"] for call in calls] == [0.5, 0.5]
+        assert redirect.call_count == 2
+        assert probe.call_count == 2
+        assert self._timeouts(redirect) == [0.5, 0.5]
+        assert self._timeouts(probe) == [0.5, 0.5]
 
     @pytest.mark.asyncio
     async def test_hoster_hint_used_when_url_extraction_fails(self) -> None:
