@@ -18,6 +18,7 @@ Both callers pass a plugin's results through `HttpxSearchEngine.validate_results
 - `TorznabSearchUseCase` validates the results in order, `limit` at a time, until `offset + limit` valid ones exist; an exception becomes `TorznabExternalError` (502 in `dev` and `test`, an empty feed with 200 in `prod`).
 - A later Torznab page checks the cached results' links again, and the validator's result cache answers the ones checked before.
 - `PluginSearchRunner` validates each plugin's results of a Stremio search after its episode filter.
+- In Stremio, `stream_converter.py` keeps only `validated_links` from a result's `download_links` when non-empty, so dead alternatives rejected by validation (or left out by a pre-validated plugin) do not reach the hoster resolvers. A validation rejection, including a timeout or unreachable-host skip, is final for an alternative once another link keeps the result.
 
 ### The pipeline
 

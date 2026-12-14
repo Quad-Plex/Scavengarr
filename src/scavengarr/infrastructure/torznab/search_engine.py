@@ -219,7 +219,7 @@ class HttpxSearchEngine:
             URL string or None.
         """
         if isinstance(entry, dict):
-            return entry.get("link", "") or None
+            return (entry.get("link") or entry.get("url") or "").strip() or None
         if isinstance(entry, str):
-            return entry or None
+            return entry.strip() or None
         return None

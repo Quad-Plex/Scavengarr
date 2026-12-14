@@ -29,6 +29,7 @@ def _make_result(
     download_links: list[dict[str, str]] | None = None,
     release_name: str | None = None,
     size: str | None = None,
+    validated_links: list[str] | None = None,
     metadata: dict | None = None,
 ) -> SearchResult:
     return SearchResult(
@@ -37,6 +38,7 @@ def _make_result(
         download_links=download_links,
         release_name=release_name,
         size=size,
+        validated_links=validated_links,
         metadata=metadata or {},
     )
 
@@ -78,6 +80,39 @@ class TestConvertSearchResults:
         streams = convert_search_results([result])
         assert len(streams) == 1
         assert streams[0].url == "https://streamtape.com/v/abc"
+
+    def test_validated_links_filter_dead_alternatives(self) -> None:
+        result = _make_result(
+            download_links=[
+                {"url": "https://voe.sx/e/dead", "quality": "1080p"},
+                {"url": "https://voe.sx/e/live", "quality": "720p"},
+            ],
+            validated_links=["https://voe.sx/e/live"],
+        )
+        streams = convert_search_results([result])
+        assert [s.url for s in streams] == ["https://voe.sx/e/live"]
+
+    def test_unvalidated_links_are_all_kept(self) -> None:
+        result = _make_result(
+            download_links=[
+                {"url": "https://voe.sx/e/one"},
+                {"url": "https://voe.sx/e/two"},
+            ],
+            validated_links=None,
+        )
+        streams = convert_search_results([result])
+        assert [s.url for s in streams] == [
+            "https://voe.sx/e/one",
+            "https://voe.sx/e/two",
+        ]
+
+    def test_empty_validated_links_are_treated_as_unvalidated(self) -> None:
+        result = _make_result(
+            download_links=[{"url": "https://voe.sx/e/one"}],
+            validated_links=[],
+        )
+        streams = convert_search_results([result])
+        assert [s.url for s in streams] == ["https://voe.sx/e/one"]
 
     def test_multiple_results_concatenated(self) -> None:
         r1 = _make_result(
