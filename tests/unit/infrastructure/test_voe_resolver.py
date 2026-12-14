@@ -561,3 +561,25 @@ class TestVoeResolver:
         resolver = VoeResolver(http_client=client)
         result = await resolver.resolve("https://voe.sx/e/abc123")
         assert result is None
+
+    @pytest.mark.asyncio
+    async def test_cdn_precheck_off_skips_the_head_verification(self) -> None:
+        html = """
+        <html><script>
+        var config = {'mp4': 'https://cdn.voe.sx/video/abc123.mp4'};
+        </script></html>
+        """
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.text = html
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.get = AsyncMock(return_value=mock_resp)
+        client.head = AsyncMock(side_effect=AssertionError("HEAD must be skipped"))
+
+        resolver = VoeResolver(http_client=client, cdn_precheck=False)
+        result = await resolver.resolve("https://voe.sx/e/abc123")
+
+        assert result is not None
+        assert result.video_url == "https://cdn.voe.sx/video/abc123.mp4"
+        client.head.assert_not_awaited()

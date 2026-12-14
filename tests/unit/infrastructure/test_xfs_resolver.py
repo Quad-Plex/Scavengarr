@@ -363,6 +363,22 @@ class TestXFSResolverVideo:
 
     @respx.mock
     @pytest.mark.asyncio()
+    async def test_cdn_precheck_off_skips_the_cdn_head(self, config: XFSConfig) -> None:
+        url = _make_url(config)
+        embed_url = _make_embed_url(config)
+        respx.get(embed_url).respond(200, text=_video_html_jwplayer())
+
+        async with httpx.AsyncClient() as client:
+            resolver = XFSResolver(
+                config=config, http_client=client, cdn_precheck=False
+            )
+            result = await resolver.resolve(url)
+
+        assert result is not None
+        assert result.video_url == _VIDEO_HLS_URL
+
+    @respx.mock
+    @pytest.mark.asyncio()
     async def test_returns_none_when_no_video_found(self, config: XFSConfig) -> None:
         """Video hoster with no extractable video URL returns None."""
         url = _make_url(config)

@@ -100,8 +100,11 @@ _DOMAINS = frozenset(
 class StreamtapeResolver:
     """Resolves Streamtape embed pages to direct video URLs."""
 
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(
+        self, http_client: httpx.AsyncClient, *, cdn_precheck: bool = True
+    ) -> None:
         self._http = http_client
+        self.cdn_precheck = cdn_precheck
 
     @property
     def name(self) -> str:
@@ -150,7 +153,9 @@ class StreamtapeResolver:
         video_url = f"https://{resp_host}/get_video?{params_str}&stream=1"
         playback_headers = {"Referer": f"https://{resp_host}/"}
 
-        if not await self._verify_video_url(video_url, playback_headers):
+        if self.cdn_precheck and not await self._verify_video_url(
+            video_url, playback_headers
+        ):
             log.warning("streamtape_video_unreachable", cdn=extract_domain(video_url))
             return None
 

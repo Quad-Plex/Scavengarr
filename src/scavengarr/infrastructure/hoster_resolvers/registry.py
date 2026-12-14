@@ -665,6 +665,9 @@ class HosterResolverRegistry:
         # from a shortener to voe is voe, however its site labelled it
         result = replace(result, hoster=resolver.name)
         unchecked = getattr(resolver, "needs_playback_check", False) is True
+        # The resolver skipped its own CDN HEAD because this check replaces
+        # it; a refusal is then a dead link, not a resolver failure
+        precheck_delegated = getattr(resolver, "cdn_precheck", True) is False
         if (self._verify_playback or unchecked) and self._http_client is not None:
             try:
                 check = await check_playable(self._http_client, result)
@@ -677,6 +680,8 @@ class HosterResolverRegistry:
                 return "check_error", None, False
             if not check.playable:
                 log.warning("hoster_resolve_unplayable", hoster=hoster_name, url=url)
+                if precheck_delegated:
+                    return "dead", None, True
                 self._record(resolver, failed=True)
                 return "unplayable", None, True
             if (

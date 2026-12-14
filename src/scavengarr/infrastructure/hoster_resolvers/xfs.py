@@ -115,10 +115,12 @@ class XFSResolver:
         http_client: httpx.AsyncClient,
         *,
         stealth_pool: StealthPool | None = None,
+        cdn_precheck: bool = True,
     ) -> None:
         self._config = config
         self._http = http_client
         self._stealth_pool = stealth_pool
+        self.cdn_precheck = cdn_precheck
 
     @property
     def name(self) -> str:
@@ -218,7 +220,10 @@ class XFSResolver:
         cdn_headers = {"Referer": page_url, "User-Agent": DEFAULT_USER_AGENT}
 
         # Verify CDN URL is actually reachable (filters IP-locked tokens).
-        if not await self._verify_video_url(video_url, cdn_headers, hoster):
+        # With the registry's playback check enabled this HEAD is redundant.
+        if self.cdn_precheck and not await self._verify_video_url(
+            video_url, cdn_headers, hoster
+        ):
             return None
 
         log.debug(
@@ -724,13 +729,20 @@ def create_all_xfs_resolvers(
     http_client: httpx.AsyncClient,
     *,
     stealth_pool: StealthPool | None = None,
+    cdn_precheck: bool = True,
 ) -> list[XFSResolver]:
     """Create ``XFSResolver`` instances for all known XFS hosters.
 
     *stealth_pool* serves the video hosters whose embed page sits behind a
-    Cloudflare challenge.
+    Cloudflare challenge. *cdn_precheck* off skips each resolver's HEAD
+    when the registry checks playback itself.
     """
     return [
-        XFSResolver(config=cfg, http_client=http_client, stealth_pool=stealth_pool)
+        XFSResolver(
+            config=cfg,
+            http_client=http_client,
+            stealth_pool=stealth_pool,
+            cdn_precheck=cdn_precheck,
+        )
         for cfg in ALL_XFS_CONFIGS
     ]

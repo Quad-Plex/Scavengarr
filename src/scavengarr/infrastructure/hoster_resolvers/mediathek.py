@@ -4,9 +4,10 @@ answers the public broadcasters' own MP4 and HLS files.
 The mediathek plugin's links are the files of the Filmliste themselves, so
 nothing is to be resolved: the file is checked (``verify_video_url``: a
 HEAD that answers 200 or 206 without HTML, KiKA's files come as
-``application/octet-stream``) and answered as it is, without headers and
-not bound to the resolving address. A geo-blocked file (ORF, SRF abroad)
-answers 403 and is no stream.
+``application/octet-stream``; skipped when the registry's playback check
+takes over, see ``cdn_precheck``) and answered as it is, without headers
+and not bound to the resolving address. A geo-blocked file (ORF, SRF
+abroad) answers 403 and is no stream.
 
 The hosts are the ones the Filmliste's files are served from, read from
 the API's answers: the ARD CDN (``*.ard-mcdn.de``) by its name, the
@@ -80,8 +81,11 @@ _HOSTS = frozenset(
 class MediathekResolver:
     """Answers the public broadcasters' files that answer as media."""
 
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(
+        self, http_client: httpx.AsyncClient, *, cdn_precheck: bool = True
+    ) -> None:
         self._http = http_client
+        self.cdn_precheck = cdn_precheck
 
     @property
     def name(self) -> str:
@@ -100,7 +104,9 @@ class MediathekResolver:
 
     async def resolve(self, url: str) -> ResolvedStream | None:
         """The file itself when it answers as media, else ``None``."""
-        if not await verify_video_url(self._http, url, {}, self.name):
+        if self.cdn_precheck and not await verify_video_url(
+            self._http, url, {}, self.name
+        ):
             return None
         is_hls = urlparse(url).path.lower().endswith(".m3u8")
         return ResolvedStream(video_url=url, is_hls=is_hls)
