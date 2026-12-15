@@ -114,6 +114,16 @@ class TestResolve:
         async with httpx.AsyncClient() as client:
             assert await _resolver(client).resolve(_MP4) is None
 
+    @respx.mock
+    async def test_cdn_precheck_off_returns_the_file_without_a_head(self) -> None:
+        async with httpx.AsyncClient() as client:
+            resolver = MediathekResolver(http_client=client, cdn_precheck=False)
+            result = await resolver.resolve(_MP4)
+
+        assert result is not None
+        assert result.video_url == _MP4
+        assert result.is_hls is False
+
 
 class TestRegistry:
     @respx.mock

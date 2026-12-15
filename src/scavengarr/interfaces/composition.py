@@ -376,6 +376,7 @@ def build_hoster_resolvers(
     stealth_pool: StealthPool | None,
     *,
     clearance_store: ClearanceStore | None = None,
+    resolver_cdn_precheck: bool = True,
 ) -> list[HosterResolverPort]:
     """The hoster resolvers in registration order.
 
@@ -384,11 +385,13 @@ def build_hoster_resolvers(
     ``scripts/generate_resolver_list.py`` lists them in
     ``docs/reference/resolvers.md``. *clearance_store* holds the kept
     capture state, whose captcha pass tells Filemoon a cold capture.
+    *resolver_cdn_precheck* off skips the resolvers' own CDN HEAD when the
+    registry's playback check verifies the stream anyway.
     """
     return [
         # Streaming resolvers (extract direct video URLs)
-        VoeResolver(http_client=http_client),
-        StreamtapeResolver(http_client=http_client),
+        VoeResolver(http_client=http_client, cdn_precheck=resolver_cdn_precheck),
+        StreamtapeResolver(http_client=http_client, cdn_precheck=resolver_cdn_precheck),
         SuperVideoResolver(http_client=http_client, stealth_pool=stealth_pool),
         DoodStreamResolver(http_client=http_client, stealth_pool=stealth_pool),
         FilemoonResolver(
@@ -415,17 +418,27 @@ def build_hoster_resolvers(
         VinovoResolver(http_client=http_client),
         GxplayerResolver(http_client=http_client),
         FsstResolver(http_client=http_client),
-        UpnsResolver(http_client=http_client, hoster="upns"),
-        UpnsResolver(http_client=http_client, hoster="rpmplay"),
+        UpnsResolver(
+            http_client=http_client, hoster="upns", cdn_precheck=resolver_cdn_precheck
+        ),
+        UpnsResolver(
+            http_client=http_client,
+            hoster="rpmplay",
+            cdn_precheck=resolver_cdn_precheck,
+        ),
         # DDL resolvers (custom — non-XFS)
         MediafireResolver(http_client=http_client),
         GoFileResolver(http_client=http_client),
         # The public broadcasters' own files (the mediathek plugin)
-        MediathekResolver(http_client=http_client),
+        MediathekResolver(http_client=http_client, cdn_precheck=resolver_cdn_precheck),
         # DDL resolvers (consolidated, one per GenericDDLConfig)
         *create_all_ddl_resolvers(http_client=http_client),
         # XFS resolvers (consolidated, one per XFSConfig)
-        *create_all_xfs_resolvers(http_client=http_client, stealth_pool=stealth_pool),
+        *create_all_xfs_resolvers(
+            http_client=http_client,
+            stealth_pool=stealth_pool,
+            cdn_precheck=resolver_cdn_precheck,
+        ),
     ]
 
 
@@ -663,13 +676,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     #    Its breaker skips hosters whose resolutions keep timing out or are
     #    unplayable (browser captures that cannot pass a challenge from this IP)
     hoster_breaker = PluginCircuitBreaker(failure_threshold=5, cooldown_seconds=60.0)
+    # One switch: the registry's playback check verifies streams and the
+    # resolvers' own CDN HEAD checks are skipped (the HTTP client is built
+    # above, so the registry's check always runs).
+    playback_check = config.stremio.verify_streams
     state.hoster_resolver_registry = HosterResolverRegistry(
         resolvers=build_hoster_resolvers(
-            state.http_client, state.stealth_pool, clearance_store=clearance_store
+            state.http_client,
+            state.stealth_pool,
+            clearance_store=clearance_store,
+            resolver_cdn_precheck=not playback_check,
         ),
         http_client=state.http_client,
         resolve_timeout=config.http_timeout_resolve_seconds,
-        verify_playback=config.stremio.verify_streams,
+        verify_playback=playback_check,
         verify_hls_segment=config.stremio.verify_hls_segment,
         min_stream_size=config.stremio.min_stream_size_mb * 1024 * 1024,
         circuit_breaker=hoster_breaker,

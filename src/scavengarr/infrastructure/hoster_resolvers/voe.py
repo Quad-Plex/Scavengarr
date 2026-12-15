@@ -138,8 +138,11 @@ class VoeResolver:
     Supports voe.sx and domain variants.
     """
 
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(
+        self, http_client: httpx.AsyncClient, *, cdn_precheck: bool = True
+    ) -> None:
         self._http = http_client
+        self.cdn_precheck = cdn_precheck
 
     @property
     def name(self) -> str:
@@ -176,7 +179,9 @@ class VoeResolver:
                 quality=result.quality,
                 headers=playback_headers,
             )
-            if not await self._verify_video_url(stream.video_url, playback_headers):
+            if self.cdn_precheck and not await self._verify_video_url(
+                stream.video_url, playback_headers
+            ):
                 log.warning(
                     "voe_video_unreachable",
                     method=method_name,

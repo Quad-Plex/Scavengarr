@@ -68,7 +68,7 @@ Create `src/scavengarr/infrastructure/hoster_resolvers/<name>.py`:
 - At module level: the domains as a `frozenset`, the file id pattern, and helpers such as `_extract_file_id()`.
 - A class with a `name` property and `async def resolve(self, url: str) -> ResolvedStream | None`, whose constructor takes `http_client: httpx.AsyncClient`, logging through `structlog.get_logger(__name__)`.
 - The flow: the file id, the canonical URL, the page or the API, the offline markers, then a `ResolvedStream` or `None`.
-- A video-extracting resolver returns the direct video URL with its playback headers and checks it with `verify_video_url()` from `_verify.py`.
+- A video-extracting resolver returns the direct video URL with its playback headers and checks it with `verify_video_url()` from `_verify.py`; give its constructor `cdn_precheck: bool = True` and expose `self.cdn_precheck` so the composition can skip that HEAD when the registry's playback check takes over (`resolver_cdn_precheck`).
 - A direct-download resolver returns the canonical file URL with `StreamQuality.UNKNOWN`.
 - `extract_domain(url)` gives the second-level domain to match (`voe` for `https://www.voe.sx/e/abc`).
 - The registry dispatches by `name`, so other second-level domains of the hoster go into a `supported_domains` property, and a full host name whose second-level name other hosts share into `supported_hosts`.
@@ -87,7 +87,7 @@ A player that does not start itself and takes its first click at once can name a
 
 ### 6. Register the resolver
 
-Add it to `build_hoster_resolvers()` in `src/scavengarr/interfaces/composition.py`, before the generic resolvers, since a domain two resolvers claim stays with the first one: `<Name>Resolver(http_client=http_client)`, and `stealth_pool=stealth_pool` for a resolver that captures.
+Add it to `build_hoster_resolvers()` in `src/scavengarr/interfaces/composition.py`, before the generic resolvers, since a domain two resolvers claim stays with the first one: `<Name>Resolver(http_client=http_client)` (plus `cdn_precheck=resolver_cdn_precheck` when it has its own CDN HEAD check), and `stealth_pool=stealth_pool` for a resolver that captures.
 `tests/unit/interfaces/test_resolver_wiring.py` checks the order, the names and the stealth pool.
 
 ### 7. Regenerate the resolver list

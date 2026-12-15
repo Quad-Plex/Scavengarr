@@ -108,7 +108,15 @@ def _convert_single_result(
     source_plugin = str(result.metadata.get("source_plugin", ""))
 
     if result.download_links:
-        for link in result.download_links:
+        links = result.download_links
+        # Validation keeps a result when any link is alive, and stores the
+        # alive links in validated_links; the dead alternatives must not
+        # reach the resolver (they used to hold probe slots and time out).
+        # An empty list is treated as "not validated", like the search engine.
+        if result.validated_links:
+            validated = set(result.validated_links)
+            links = [link for link in links if link_url(link) in validated]
+        for link in links:
             url = link_url(link)
             if not url:
                 continue

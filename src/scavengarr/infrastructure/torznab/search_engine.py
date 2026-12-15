@@ -135,8 +135,9 @@ class HttpxSearchEngine:
         """
         all_urls: set[str] = set()
         for r in results:
-            if r.download_link:
-                all_urls.add(r.download_link)
+            primary = self._primary_url(r)
+            if primary:
+                all_urls.add(primary)
             if r.download_links:
                 for entry in r.download_links:
                     url = self._extract_url_from_entry(entry)
@@ -164,14 +165,17 @@ class HttpxSearchEngine:
         if not valid_links:
             return False
 
-        if not validation_map.get(result.download_link, False):
+        primary = self._primary_url(result)
+        if not validation_map.get(primary, False):
             log.info(
                 "alternative_link_promoted",
                 title=result.title,
-                failed=result.download_link,
+                failed=primary or result.download_link,
                 promoted=valid_links[0],
             )
             result.download_link = valid_links[0]
+        elif result.download_link != primary:
+            result.download_link = primary
 
         result.validated_links = valid_links
         return True
@@ -194,9 +198,10 @@ class HttpxSearchEngine:
         seen: set[str] = set()
 
         # Primary first
-        if result.download_link and validation_map.get(result.download_link, False):
-            valid.append(result.download_link)
-            seen.add(result.download_link)
+        primary = self._primary_url(result)
+        if primary and validation_map.get(primary, False):
+            valid.append(primary)
+            seen.add(primary)
 
         # Then alternatives from download_links
         if result.download_links:
@@ -209,6 +214,11 @@ class HttpxSearchEngine:
         return valid
 
     @staticmethod
+    def _primary_url(result: SearchResult) -> str:
+        """The result's primary link, stripped of surrounding whitespace."""
+        return (result.download_link or "").strip()
+
+    @staticmethod
     def _extract_url_from_entry(entry: dict[str, str] | str | object) -> str | None:
         """Extract URL from a download_links entry (dict or string).
 
@@ -219,7 +229,7 @@ class HttpxSearchEngine:
             URL string or None.
         """
         if isinstance(entry, dict):
-            return entry.get("link", "") or None
+            return (entry.get("link") or entry.get("url") or "").strip() or None
         if isinstance(entry, str):
-            return entry or None
+            return entry.strip() or None
         return None

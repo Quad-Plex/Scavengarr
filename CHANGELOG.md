@@ -2,6 +2,18 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
+## Unreleased (staging)
+
+### Changed: Faster Hoster Resolution and Link Validation
+
+- Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.
+- Redirect following and content-type probes in the resolver registry end within `min(http.timeout_resolve_seconds, 3 s)` (`_PROBE_TIMEOUT_S`, redirects included), so an unresponsive unknown hoster cannot hold an answer for the full resolve bound.
+- Stremio's stream converter keeps only `SearchResult.validated_links` when non-empty, so dead alternatives rejected by link validation (or left out by a pre-validated plugin) do not enter hoster resolution and hold probe slots until their timeout; a validation rejection, including a timeout or unreachable-host skip, is final for an alternative once another link keeps the result.
+- Link validation allows 8 concurrent checks per host (`_MAX_CONCURRENT_PER_HOST`, was 4); the total stays bounded by `validation_max_concurrent`.
+- Tests: `test_stream_converter.py`, `test_search_engine.py`, `test_hoster_registry.py`, `test_check_playable.py`, `test_resolver_wiring.py` and the VOE, Streamtape, XFS, UPN Share and Mediathek resolver tests. In a paired cold-request benchmark across six movies and series, the mean answer time fell from 16.9 s to 10.8 s and probe attempts from 151 to 90.
+
+---
+
 ## v0.6.3 - 2026-12-10
 
 Browser: the Cloudflare and Turnstile solve logs carry `duration_ms`, `host` and `reason`, and a host whose last solve needed a click gets the Turnstile click at once; `hoster_resolve_failed` names its `reason`. Dependencies: 30 minor and patch updates, cryptography 51.0.0 and pyee 14.0.0.

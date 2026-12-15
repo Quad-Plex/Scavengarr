@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+import respx
 
 from scavengarr.infrastructure.hoster_resolvers.voe import (
     VoeResolver,
@@ -561,3 +562,20 @@ class TestVoeResolver:
         resolver = VoeResolver(http_client=client)
         result = await resolver.resolve("https://voe.sx/e/abc123")
         assert result is None
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_cdn_precheck_off_skips_the_head_verification(self) -> None:
+        html = """
+        <html><script>
+        var config = {'mp4': 'https://cdn.voe.sx/video/abc123.mp4'};
+        </script></html>
+        """
+        respx.get("https://voe.sx/e/abc123").respond(200, text=html)
+
+        async with httpx.AsyncClient() as client:
+            resolver = VoeResolver(http_client=client, cdn_precheck=False)
+            result = await resolver.resolve("https://voe.sx/e/abc123")
+
+        assert result is not None
+        assert result.video_url == "https://cdn.voe.sx/video/abc123.mp4"
