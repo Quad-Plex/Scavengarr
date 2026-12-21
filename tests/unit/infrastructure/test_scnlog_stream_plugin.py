@@ -568,3 +568,48 @@ async def test_series_episode_query_with_only_invalid_rows_falls_back_to_base() 
     assert queries == ["Good S1E02".replace("S1", "S01"), "Good"]
     assert len(results) == 1
     assert results[0].title == "Good.S01E02.German.DL.1080p.VALID"
+
+
+@pytest.mark.asyncio()
+async def test_nfo_is_fetched_once_per_title() -> None:
+    plugin = _Plugin()
+    plugin._fetch_text = AsyncMock(  # type: ignore[method-assign]
+        return_value="Audio: German E-AC-3 5.1\n"
+    )
+
+    first = await plugin._nfo("Release.Name")
+    second = await plugin._nfo("Release.Name")
+
+    assert first == second == "Audio: German E-AC-3 5.1\n"
+    plugin._fetch_text.assert_awaited_once()
+
+
+@pytest.mark.asyncio()
+async def test_nfo_does_not_cache_a_failed_fetch() -> None:
+    plugin = _Plugin()
+    plugin._fetch_text = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[None, "Audio: German E-AC-3 5.1\n"]
+    )
+
+    assert await plugin._nfo("Release.Name") is None
+    assert await plugin._nfo("Release.Name") == "Audio: German E-AC-3 5.1\n"
+    assert plugin._fetch_text.await_count == 2
+
+
+@pytest.mark.asyncio()
+async def test_nfo_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_mod, "_NFO_CACHE_MAX", 2)
+    plugin = _Plugin()
+    calls: list[str] = []
+
+    async def fetch(url: str, context: str | None = None) -> str:
+        calls.append(url)
+        return f"nfo:{url.rsplit('=', 1)[-1]}"
+
+    plugin._fetch_text = fetch  # type: ignore[method-assign]
+
+    assert await plugin._nfo("A") == "nfo:A"
+    assert await plugin._nfo("B") == "nfo:B"
+    assert await plugin._nfo("C") == "nfo:C"  # evicts A
+    assert await plugin._nfo("A") == "nfo:A"  # fetched again
+    assert len(calls) == 4

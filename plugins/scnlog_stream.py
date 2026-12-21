@@ -83,6 +83,7 @@ _ARCHIVE_PART_RE = re.compile(r"\.(?:r\d{2}|\d{3})$")
 _MOVIE_PATHS = ("movies/", "foreign/german/")
 _SERIES_PATHS = ("foreign/german/",)
 _OFFERED_CATEGORIES = (2000, 2010, 5000, 5020)
+_NFO_CACHE_MAX = 256
 _VALIDATION_BATCH_SIZE = 8
 _TRACK_LINE_RE = re.compile(r"(?i)^\s*(?:#\s*\d+|track\s*#?\s*\d+)\b")
 
@@ -198,11 +199,31 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
     provides = "stream"
     languages = ["de", "en"]
 
+    # Successful NFOs by release title: NFOs do not change, and the same
+    # release is validated again on later requests (the search cache expires).
+    _nfo_cache: dict[str, str]
+
     async def _nfo(self, title: str) -> str | None:
-        return await self._fetch_text(
+        """The release NFO, remembered per title after a successful fetch.
+
+        A failed fetch (timeout, error, challenge) is not cached: it says
+        nothing about the release and the next request retries it.
+        """
+        cache = getattr(self, "_nfo_cache", None)
+        if cache is None:
+            cache = {}
+            self._nfo_cache = cache
+        if title in cache:
+            return cache[title]
+        nfo = await self._fetch_text(
             f"{self.base_url}/nfo?dl={quote(title, safe='')}",
             context="nfo",
         )
+        if nfo is not None:
+            if len(cache) >= _NFO_CACHE_MAX:
+                cache.pop(next(iter(cache)))
+            cache[title] = nfo
+        return nfo
 
     async def _build_result(self, item: dict[str, str]) -> SearchResult | None:
         detail_url = urljoin(self.base_url, item["detail_url"])
