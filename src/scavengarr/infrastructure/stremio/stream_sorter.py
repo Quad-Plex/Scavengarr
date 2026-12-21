@@ -63,9 +63,7 @@ class StreamSorter:
             quality_margin - bonus,
         )
         available = max(0, margin - 1)
-        self._audio_bonus = min(
-            max(0, config.audio_layout_bonus), available
-        )
+        self._audio_bonus = min(max(0, config.audio_layout_bonus), available)
         self._max_bitrate_points = available - self._audio_bonus
 
     def rank(self, stream: RankedStream) -> int:
@@ -83,13 +81,7 @@ class StreamSorter:
             (stream.bitrate_bps or 0) // 1_000_000, self._max_bitrate_points
         )
         hoster_bonus = self._hoster_scores.get(stream.hoster.lower(), 0)
-        return (
-            lang_score
-            + quality_score
-            + audio_bonus
-            + bitrate_score
-            + hoster_bonus
-        )
+        return lang_score + quality_score + audio_bonus + bitrate_score + hoster_bonus
 
     def sort(self, streams: list[RankedStream]) -> list[RankedStream]:
         """Sort streams descending by score. Returns new list with rank_score set."""

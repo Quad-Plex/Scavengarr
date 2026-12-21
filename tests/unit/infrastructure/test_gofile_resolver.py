@@ -270,9 +270,7 @@ class TestGoFileResolver:
             200, json={"status": "ok", "data": {"token": "t"}}
         )
         responses = [
-            httpx.Response(
-                401, json={"status": "error-notPremium", "data": {}}
-            ),
+            httpx.Response(401, json={"status": "error-notPremium", "data": {}}),
             httpx.Response(200, json=_content_payload()),
         ]
         content_route = respx.get(url__startswith=_CONTENT_URL).mock(
@@ -308,9 +306,7 @@ class TestGoFileResolver:
         token_route = respx.post(_TOKEN_URL).respond(
             200, json={"status": "ok", "data": {"token": "testtoken123"}}
         )
-        respx.get(url__startswith=_CONTENT_URL).respond(
-            200, json=_content_payload()
-        )
+        respx.get(url__startswith=_CONTENT_URL).respond(200, json=_content_payload())
         async with httpx.AsyncClient() as client:
             resolver = GoFileResolver(http_client=client)
             await resolver.resolve(url)
@@ -332,9 +328,7 @@ class TestGoFileResolver:
         def respond(request: httpx.Request) -> httpx.Response:
             if request.headers["Authorization"] == "Bearer fresh":
                 return httpx.Response(200, json=_content_payload())
-            return httpx.Response(
-                401, json={"status": "error-wrongToken", "data": {}}
-            )
+            return httpx.Response(401, json={"status": "error-wrongToken", "data": {}})
 
         content_route = respx.get(url__startswith=_CONTENT_URL).mock(
             side_effect=respond
@@ -372,14 +366,10 @@ class TestGoFileResolver:
             return httpx.Response(200, json={"status": "ok", "data": {"token": "t"}})
 
         token_route = respx.post(_TOKEN_URL).mock(side_effect=_slow_token)
-        respx.get(url__startswith=_CONTENT_URL).respond(
-            200, json=_content_payload()
-        )
+        respx.get(url__startswith=_CONTENT_URL).respond(200, json=_content_payload())
         async with httpx.AsyncClient() as client:
             resolver = GoFileResolver(http_client=client)
-            results = await asyncio.gather(
-                *(resolver.resolve(url) for _ in range(5))
-            )
+            results = await asyncio.gather(*(resolver.resolve(url) for _ in range(5)))
         assert all(r is not None for r in results)
         assert token_route.call_count == 1
 
@@ -387,9 +377,7 @@ class TestGoFileResolver:
     @pytest.mark.asyncio()
     async def test_raises_on_token_api_error(self) -> None:
         url = "https://gofile.io/d/abc123"
-        respx.post(_TOKEN_URL).respond(
-            200, json={"status": "error", "data": {}}
-        )
+        respx.post(_TOKEN_URL).respond(200, json={"status": "error", "data": {}})
         async with httpx.AsyncClient() as client:
             with pytest.raises(ResolutionUnavailable):
                 await GoFileResolver(http_client=client).resolve(url)
@@ -489,9 +477,7 @@ class TestMalformedAndNonVideoPayloads:
     @pytest.mark.asyncio()
     async def test_token_payload_data_not_a_dict_raises_unavailable(self) -> None:
         url = "https://gofile.io/d/abc123"
-        respx.post(_TOKEN_URL).respond(
-            200, json={"status": "ok", "data": "not-a-dict"}
-        )
+        respx.post(_TOKEN_URL).respond(200, json={"status": "ok", "data": "not-a-dict"})
         async with httpx.AsyncClient() as client:
             with pytest.raises(ResolutionUnavailable):
                 await GoFileResolver(http_client=client).resolve(url)

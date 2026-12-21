@@ -34,15 +34,13 @@ _HASH_RE = re.compile(
     re.IGNORECASE,
 )
 _GOFILE_LINK_RE = re.compile(
-    r'''(?:href|link)\s*=\s*["']https?://(?:www\.)?gofile\.io/(?:d/|\?c=)([A-Za-z0-9]+)["']''',
+    r"""(?:href|link)\s*=\s*["']https?://(?:www\.)?gofile\.io/(?:d/|\?c=)([A-Za-z0-9]+)["']""",
     re.IGNORECASE,
 )
 _MIRROR_MISSING_RE = re.compile(
     r"(?i)(?:fichier\s+non\s+trouv[ée]|file\s+not\s+found|mirror\s+not\s+found|no\s+mirror)"
 )
-_MIRROR_PAGE_RE = re.compile(
-    r"(?i)(?:nameHost=|mirror\s+list|liste\s+d.h[ée]bergeurs)"
-)
+_MIRROR_PAGE_RE = re.compile(r"(?i)(?:nameHost=|mirror\s+list|liste\s+d.h[ée]bergeurs)")
 
 
 def _extract_hash(url: str) -> str | None:
@@ -94,29 +92,19 @@ class MultiupResolver:
                 )
             except httpx.HTTPError as exc:
                 log.warning("multiup_mirror_request_failed", url=url)
-                raise ResolutionUnavailable(
-                    "multiup mirror request failed"
-                ) from exc
+                raise ResolutionUnavailable("multiup mirror request failed") from exc
             if resp.status_code == 404:
                 continue
             if resp.status_code != 200:
-                log.warning(
-                    "multiup_mirror_http_error", status=resp.status_code
-                )
-                raise ResolutionUnavailable(
-                    f"multiup mirror http {resp.status_code}"
-                )
-            challenge = detect_challenge(
-                resp.status_code, resp.text, resp.headers
-            )
+                log.warning("multiup_mirror_http_error", status=resp.status_code)
+                raise ResolutionUnavailable(f"multiup mirror http {resp.status_code}")
+            challenge = detect_challenge(resp.status_code, resp.text, resp.headers)
             if challenge is not None:
                 log.warning(
                     "multiup_mirror_challenge",
                     challenge=challenge,
                 )
-                raise ResolutionUnavailable(
-                    f"multiup mirror challenge {challenge}"
-                )
+                raise ResolutionUnavailable(f"multiup mirror challenge {challenge}")
             if _MIRROR_MISSING_RE.search(resp.text):
                 log.info("multiup_mirror_missing", mirror_url=mirror_url)
                 continue

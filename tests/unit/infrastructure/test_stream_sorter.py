@@ -299,9 +299,7 @@ class TestCustomConfig:
     def test_a_bitrate_does_not_outrank_a_quality_step_plus_a_hoster_bonus(
         self,
     ) -> None:
-        sorter = StreamSorter(
-            StremioConfig(quality_multiplier=1, audio_layout_bonus=0)
-        )
+        sorter = StreamSorter(StremioConfig(quality_multiplier=1, audio_layout_bonus=0))
         hd = _stream(
             quality=StreamQuality.HD_1080P,
             language=GERMAN_DUB,

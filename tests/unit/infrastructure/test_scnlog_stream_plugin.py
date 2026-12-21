@@ -109,9 +109,7 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
             [
                 {
                     "hoster": "multiup",
-                    "link": "https://multiup.io/download/"
-                    + "a" * 32
-                    + "/Good.mkv",
+                    "link": "https://multiup.io/download/" + "a" * 32 + "/Good.mkv",
                 },
                 {
                     "hoster": "nitroflare",
@@ -124,9 +122,7 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
             [
                 {
                     "hoster": "multiup",
-                    "link": "https://multiup.io/download/"
-                    + "b" * 32
-                    + "/Stereo.mkv",
+                    "link": "https://multiup.io/download/" + "b" * 32 + "/Stereo.mkv",
                 }
             ],
         ),
@@ -318,9 +314,7 @@ async def test_series_search_asks_for_episode_and_falls_back() -> None:
             [
                 {
                     "hoster": "multiup",
-                    "link": "https://multiup.io/download/"
-                    + "f" * 32
-                    + "/Good.mkv",
+                    "link": "https://multiup.io/download/" + "f" * 32 + "/Good.mkv",
                 }
             ],
         )
@@ -343,9 +337,7 @@ async def test_episode_search_uses_padded_episode_in_first_query() -> None:
     plugin._verify_domain = AsyncMock()  # type: ignore[method-assign]
     plugin._paginate_search = AsyncMock(return_value=[])  # type: ignore[method-assign]
 
-    assert (
-        await plugin.search("Good", category=5000, season=1, episode=2) == []
-    )
+    assert await plugin.search("Good", category=5000, season=1, episode=2) == []
     assert plugin._paginate_search.await_args_list[0].args[:2] == (
         "Good S01E02",
         "foreign/german/",
@@ -410,9 +402,7 @@ async def test_movie_picks_playable_multiup_link_after_archive() -> None:
                 },
                 {
                     "hoster": "multiup",
-                    "link": "https://multiup.io/download/"
-                    + "b" * 32
-                    + "/Film.mkv",
+                    "link": "https://multiup.io/download/" + "b" * 32 + "/Film.mkv",
                 },
             ],
         )
@@ -453,9 +443,7 @@ async def test_multipart_r01_archive_movie_is_skipped() -> None:
             [
                 {
                     "hoster": "multiup",
-                    "link": "https://multiup.io/download/"
-                    + "c" * 32
-                    + "/Film.r01",
+                    "link": "https://multiup.io/download/" + "c" * 32 + "/Film.r01",
                 }
             ],
         )
@@ -563,9 +551,7 @@ async def test_series_episode_query_with_only_invalid_rows_falls_back_to_base() 
                 [
                     {
                         "hoster": "multiup",
-                        "link": "https://multiup.io/download/"
-                        + "b" * 32
-                        + "/Good.mkv",
+                        "link": "https://multiup.io/download/" + "b" * 32 + "/Good.mkv",
                     }
                 ],
             )

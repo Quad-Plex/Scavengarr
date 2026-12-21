@@ -123,10 +123,7 @@ def website_token(
     """The X-Website-Token GoFile's web client sends for *account_token*."""
     timestamp = time.time() if now is None else now
     window = int(timestamp // _WT_WINDOW_SECONDS) + window_offset
-    payload = (
-        f"{_USER_AGENT}::{_LANGUAGE}::{account_token}::"
-        f"{window}::{_WT_SALT}"
-    )
+    payload = f"{_USER_AGENT}::{_LANGUAGE}::{account_token}::{window}::{_WT_SALT}"
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -259,9 +256,7 @@ class GoFileResolver:
             headers = {
                 **_base_headers(),
                 "Authorization": f"Bearer {token}",
-                "X-Website-Token": website_token(
-                    token, window_offset=window_offset
-                ),
+                "X-Website-Token": website_token(token, window_offset=window_offset),
                 "X-BL": _LANGUAGE,
             }
             try:
@@ -273,9 +268,7 @@ class GoFileResolver:
                 )
             except httpx.HTTPError as exc:
                 log.warning("gofile_request_failed", content_id=content_id)
-                raise ResolutionUnavailable(
-                    "gofile content request failed"
-                ) from exc
+                raise ResolutionUnavailable("gofile content request failed") from exc
             if _api_status(resp) != "error-wrongToken":
                 break
             # GoFile dropped the token before our TTL ended
@@ -322,9 +315,7 @@ class GoFileResolver:
                 status=resp.status_code,
                 content_id=content_id,
             )
-            raise ResolutionUnavailable(
-                f"gofile http {resp.status_code}"
-            )
+            raise ResolutionUnavailable(f"gofile http {resp.status_code}")
         return resp, token
 
     def _resolved_from_response(

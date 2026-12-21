@@ -47,9 +47,7 @@ class TestExtractHash:
 
     def test_uppercase_hash_is_lowered(self) -> None:
         assert (
-            _extract_hash(
-                f"https://multiup.io/download/{_HASH.upper()}/movie.mkv"
-            )
+            _extract_hash(f"https://multiup.io/download/{_HASH.upper()}/movie.mkv")
             == _HASH
         )
 
@@ -81,7 +79,8 @@ class TestMultiupResolver:
         gofile = _FakeGoFile()
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is _DIRECT
         assert gofile.urls == ["https://gofile.io/d/xGF2EnE8"]
@@ -97,7 +96,8 @@ class TestMultiupResolver:
         gofile = _FakeGoFile()
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is None
         assert gofile.urls == []
@@ -109,7 +109,8 @@ class TestMultiupResolver:
         gofile = _FakeGoFile(result=None)
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is None
 
@@ -159,7 +160,8 @@ class TestMultiupResolver:
         gofile = _FakeGoFile()
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is _DIRECT
         assert gofile.urls == ["https://gofile.io/d/xGF2EnE8"]
@@ -175,7 +177,8 @@ class TestMultiupResolver:
         gofile = _FakeGoFile()
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is _DIRECT
         assert gofile.urls == ["https://gofile.io/d/AbC123"]
@@ -203,7 +206,8 @@ class TestMultiupMirrorPageHardening:
         gofile = _FakeGoFile()
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is _DIRECT
         assert gofile.urls == ["https://gofile.io/d/xGF2EnE8"]
@@ -214,9 +218,7 @@ class TestMultiupMirrorPageHardening:
     async def test_soft_not_found_on_both_paths_is_none(self) -> None:
         missing = "<title>Fichier non trouvé - MultiUp</title>"
         respx.get(_MIRROR_URL).respond(200, text=missing)
-        respx.get(f"https://multiup.io/mirror/{_HASH}").respond(
-            200, text=missing
-        )
+        respx.get(f"https://multiup.io/mirror/{_HASH}").respond(200, text=missing)
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
                 http_client=client,
@@ -247,7 +249,8 @@ class TestMultiupMirrorPageHardening:
         gofile = _FakeGoFile()
         async with httpx.AsyncClient() as client:
             result = await MultiupResolver(
-                http_client=client, gofile=gofile  # type: ignore[arg-type]
+                http_client=client,
+                gofile=gofile,  # type: ignore[arg-type]
             ).resolve(_URL)
         assert result is None
         assert gofile.urls == []

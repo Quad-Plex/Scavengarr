@@ -48,9 +48,7 @@ def _load_base():
 
 _base = _load_base()
 
-_GERMAN_RE = re.compile(
-    r"(?i)(?:\bgerman\b|\bdeutsch\b|\bger\b|\bdeu\b|\bde\b|\(de\))"
-)
+_GERMAN_RE = re.compile(r"(?i)(?:\bgerman\b|\bdeutsch\b|\bger\b|\bdeu\b|\bde\b|\(de\))")
 # 5.1 spelled as the numeric layout, "6 channels/Kanäle", or a 6-channel
 # field in MediaInfo-style NFOs.
 _FIVE_ONE_RE = re.compile(
@@ -67,20 +65,14 @@ _AUDIO_WORDS_RE = re.compile(
     r"|\bac-?3\b|\be-?ac-?3\b|\bddp\b|\bdolby\b|\bdts\b|\bopus\b"
     r"|\baac\b|\btruehd\b|\blpcm\b)"
 )
-_SUBTITLE_RE = re.compile(
-    r"(?i)\b(?:untertitel|subtitle|subtitles|subs?|forced)\b"
-)
-_AUDIO_HEADING_RE = re.compile(
-    r"(?i)^(?:audio|ton|spur)(?:\s*#?\s*\d+)?\s*:?\s*$"
-)
+_SUBTITLE_RE = re.compile(r"(?i)\b(?:untertitel|subtitle|subtitles|subs?|forced)\b")
+_AUDIO_HEADING_RE = re.compile(r"(?i)^(?:audio|ton|spur)(?:\s*#?\s*\d+)?\s*:?\s*$")
 _SECTION_HEADING_RE = re.compile(
     r"(?i)^(?:video|text|menu|untertitel|subtitle|subtitles|general"
     r"|container|datei|file)\b"
 )
 _HTTP_PAGE_RE = re.compile(r"(?i)^\s*(?:<!doctype\s+html|<html\b|<title\b)")
-_EPISODE_RE = re.compile(
-    r"(?i)(?:^|[._\-\s(])S(\d{1,2})E(\d{1,3})(?=$|[._\-\s)])"
-)
+_EPISODE_RE = re.compile(r"(?i)(?:^|[._\-\s(])S(\d{1,2})E(\d{1,3})(?=$|[._\-\s)])")
 _GERMAN_RELEASE_RE = re.compile(r"(?i)\b(?:german|deutsch)\b")
 _ARCHIVE_SUFFIXES = (".rar", ".zip", ".7z", ".iso")
 _ARCHIVE_PART_RE = re.compile(r"\.(?:r\d{2}|\d{3})$")
@@ -92,9 +84,7 @@ _MOVIE_PATHS = ("movies/", "foreign/german/")
 _SERIES_PATHS = ("foreign/german/",)
 _OFFERED_CATEGORIES = (2000, 2010, 5000, 5020)
 _VALIDATION_BATCH_SIZE = 8
-_TRACK_LINE_RE = re.compile(
-    r"(?i)^\s*(?:#\s*\d+|track\s*#?\s*\d+)\b"
-)
+_TRACK_LINE_RE = re.compile(r"(?i)^\s*(?:#\s*\d+|track\s*#?\s*\d+)\b")
 
 
 def _segment_is_german_51(segment: str) -> bool:
@@ -163,9 +153,7 @@ def _audio_blocks(nfo: str) -> list[list[str]]:
 
 
 def _has_multiline_german_51(nfo: str) -> bool:
-    return any(
-        _block_is_german_51(block) for block in _audio_blocks(nfo)
-    )
+    return any(_block_is_german_51(block) for block in _audio_blocks(nfo))
 
 
 def has_german_51(nfo: str) -> bool:
@@ -190,14 +178,10 @@ def _is_multiup(url: str) -> bool:
 def _is_archive_url(url: str) -> bool:
     """Multipart scene archives are not single-file playable streams."""
     path = urlparse(url).path.lower()
-    return path.endswith(_ARCHIVE_SUFFIXES) or bool(
-        _ARCHIVE_PART_RE.search(path)
-    )
+    return path.endswith(_ARCHIVE_SUFFIXES) or bool(_ARCHIVE_PART_RE.search(path))
 
 
-def _matches_episode(
-    title: str, season: int | None, episode: int | None
-) -> bool:
+def _matches_episode(title: str, season: int | None, episode: int | None) -> bool:
     """Drop rows naming another episode; leave non-episode titles to the app."""
     if season is None or episode is None:
         return True
@@ -360,12 +344,8 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
             raise errors[0]
         interleaved: list[dict[str, str]] = []
         for index in range(max((len(group) for group in groups), default=0)):
-            interleaved.extend(
-                group[index] for group in groups if index < len(group)
-            )
-        return await self._validate_rows(
-            interleaved, season, episode, set()
-        )
+            interleaved.extend(group[index] for group in groups if index < len(group))
+        return await self._validate_rows(interleaved, season, episode, set())
 
     async def _search_series(
         self,
@@ -380,17 +360,11 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
             episode_rows = await self._paginate_search(
                 f"{query} S{season:02d}E{episode:02d}", path, category
             )
-            results = await self._validate_rows(
-                episode_rows, season, episode, seen
-            )
+            results = await self._validate_rows(episode_rows, season, episode, seen)
             if results:
                 return results
-            fallback_rows = await self._paginate_search(
-                query, path, category
-            )
-            return await self._validate_rows(
-                fallback_rows, season, episode, seen
-            )
+            fallback_rows = await self._paginate_search(query, path, category)
+            return await self._validate_rows(fallback_rows, season, episode, seen)
         rows = await self._paginate_search(query, path, category)
         return await self._validate_rows(rows, season, episode, seen)
 
@@ -408,9 +382,7 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
         await self._ensure_client()
         await self._verify_domain()
         if category in (None, 2000, 2010):
-            return await self._search_movies(
-                query, category, season, episode
-            )
+            return await self._search_movies(query, category, season, episode)
         return await self._search_series(query, category, season, episode)
 
 
