@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from typing import Any, cast
@@ -53,6 +54,9 @@ _ADDON_ID = "community.scavengarr"
 _CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "*",
+    # Browser clients can read the timing/answer headers (fetch hides custom
+    # response headers otherwise).
+    "Access-Control-Expose-Headers": "X-Cache, X-Search-Complete, Server-Timing",
 }
 
 # The stream response's X-Cache header per answer source: a fresh search, a
@@ -211,9 +215,14 @@ def _empty_metas() -> JSONResponse:
     return JSONResponse(content={"metas": []}, headers=_CORS_HEADERS)
 
 
-def _empty_streams() -> JSONResponse:
+def _empty_streams(started: float | None = None) -> JSONResponse:
     """Return an empty Stremio streams response."""
-    return JSONResponse(content={"streams": []}, headers=_CORS_HEADERS)
+    headers = dict(_CORS_HEADERS)
+    if started is not None:
+        headers["Server-Timing"] = (
+            f"stremio;dur={(time.perf_counter() - started) * 1000:.1f}"
+        )
+    return JSONResponse(content={"streams": []}, headers=headers)
 
 
 def _error_json(status: int, message: str) -> JSONResponse:
@@ -331,11 +340,12 @@ async def stremio_stream(
        ranking, and formatting.
     """
     state = cast(AppState, request.app.state)
+    started = time.perf_counter()
 
     # 1) Parse stream ID
     parsed = _parse_stream_id(content_type, stream_id)
     if parsed is None:
-        return _empty_streams()
+        return _empty_streams(started)
 
     log.info(
         "stremio_stream_request",
@@ -348,7 +358,7 @@ async def stremio_stream(
     # 2) Delegate to use case
     uc = getattr(state, "stremio_stream_uc", None)
     if uc is None:
-        return _empty_streams()
+        return _empty_streams(started)
 
     try:
         answer = await uc.answer(parsed, base_url=str(request.base_url).rstrip("/"))
@@ -360,7 +370,7 @@ async def stremio_stream(
             season=parsed.season,
             episode=parsed.episode,
         )
-        return _empty_streams()
+        return _empty_streams(started)
 
     stremio_streams = [_format_stremio_stream(s) for s in answer.streams]
 
@@ -379,6 +389,9 @@ async def stremio_stream(
         **_CORS_HEADERS,
         "X-Cache": _CACHE_STATUS[answer.source],
         "X-Search-Complete": "true" if answer.complete else "false",
+        # The client's own view of how long the answer took, without the
+        # journal: useful for Stremio UIs and DevTools.
+        "Server-Timing": (f"stremio;dur={(time.perf_counter() - started) * 1000:.1f}"),
     }
     return JSONResponse(content={"streams": stremio_streams}, headers=headers)
 

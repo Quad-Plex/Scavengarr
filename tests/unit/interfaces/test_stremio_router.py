@@ -404,6 +404,23 @@ class TestStreamEndpoint:
 
         assert resp.status_code == 200
         assert resp.json() == {"streams": []}
+        assert resp.headers["server-timing"].startswith("stremio;dur=")
+
+    def test_server_timing_measures_the_answer(self) -> None:
+        stream_uc = AsyncMock()
+
+        async def slow_answer(*_args: Any, **_kwargs: Any) -> StreamAnswer:
+            await asyncio.sleep(0.05)
+            return _answer([])
+
+        stream_uc.answer = slow_answer
+        app = _make_app(stremio_stream_uc=stream_uc)
+        client = TestClient(app)
+
+        resp = client.get("/api/v1/stremio/stream/movie/tt0371746.json")
+
+        duration = float(resp.headers["server-timing"].split("dur=")[1])
+        assert duration >= 40
 
     def test_returns_streams_for_movie(self) -> None:
         stream_uc = AsyncMock()
@@ -430,6 +447,8 @@ class TestStreamEndpoint:
         assert streams[0]["url"] == "https://voe.sx/e/abc123"
         assert streams[0]["name"] == "hdfilme HD 1080P"
         assert streams[0]["description"] == "German Dub | VOE | 4.5 GB"
+        assert resp.headers["server-timing"].startswith("stremio;dur=")
+        assert float(resp.headers["server-timing"].split("dur=")[1]) >= 0
 
     def test_cors_headers_on_stream(self) -> None:
         app = _make_app()
@@ -438,6 +457,7 @@ class TestStreamEndpoint:
         resp = client.get("/api/v1/stremio/stream/movie/tt1234567.json")
 
         assert resp.headers["access-control-allow-origin"] == "*"
+        assert "Server-Timing" in resp.headers["access-control-expose-headers"]
 
     @pytest.mark.parametrize(
         ("source", "complete", "x_cache"),

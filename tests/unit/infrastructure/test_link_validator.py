@@ -126,6 +126,28 @@ class TestValidate:
         validator = HttpLinkValidator(client)
         assert await validator.validate("https://veev.to/dl/1") is True
 
+    async def test_head_refused_host_prefers_get_next_time(self) -> None:
+        """After HEAD is refused but GET works, the host's next link skips
+        HEAD instead of paying for it again."""
+        client = _mock_client(status_code=403, get_status_code=200)
+        validator = HttpLinkValidator(client)
+        assert await validator.validate("https://veev.to/dl/1") is True
+        client.head.reset_mock()
+        assert await validator.validate("https://veev.to/dl/2") is True
+        client.head.assert_not_called()
+
+    async def test_a_failed_get_clears_the_prefer_get_hint(self) -> None:
+        """A hint that stops paying off must not stick for its whole TTL."""
+        client = _mock_client(status_code=403, get_status_code=200)
+        validator = HttpLinkValidator(client)
+        assert await validator.validate("https://veev.to/dl/1") is True
+        client.stream = _get_stream(500)
+        assert await validator.validate("https://veev.to/dl/2") is False
+        client.head.reset_mock()
+        client.stream = _get_stream(200)
+        assert await validator.validate("https://veev.to/dl/3") is True
+        client.head.assert_awaited_once()
+
     async def test_head_403_get_403_is_invalid(self) -> None:
         """Both HEAD and GET fail — genuinely dead link."""
         client = _mock_client(status_code=403, get_status_code=403)

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import heapq
 import math
 import time
 from collections.abc import Awaitable, Callable, Coroutine
@@ -81,6 +80,7 @@ class HosterResolution:
         self._ranked: list[RankedStream] = []
         self._hosters: list[list[int]] = []  # indices into _ranked, rank order
         self._tasks: dict[str, asyncio.Task[ResolvedStream | None]] = {}
+        self._window_urls: tuple[str, ...] | None = None
         self._closed = False
 
     @property
@@ -116,6 +116,14 @@ class HosterResolution:
             if stream.url in known and stream.url not in present
         ]
         self._ranked = sorted(window, key=lambda s: -s.rank_score)
+        # The window usually changes only when new results arrive; wakes from
+        # a finished resolution rebuild the same list. Skipping the regroup
+        # keeps those wakes cheap (the ended task already started its successor
+        # through _ended -> _start_due).
+        urls = tuple(stream.url for stream in self._ranked)
+        if urls == self._window_urls:
+            return
+        self._window_urls = urls
         considered = {stream.url for stream in self._ranked}
         for url, task in self._tasks.items():
             if url not in considered:
@@ -245,6 +253,7 @@ class ResolveConfig(Protocol):
     probe_concurrency: int
     resolve_target_count: int
     stream_deadline_seconds: float
+    post_budget_grace_seconds: float
 
 
 # A search handed over for the background resolution: its progress, the
@@ -277,6 +286,7 @@ class ResolveFlow:
         self._probe_concurrency = config.probe_concurrency
         self._resolve_target = config.resolve_target_count
         self._deadline_s = config.stream_deadline_seconds
+        self._post_budget_grace_s = config.post_budget_grace_seconds
         # The use case's task registry: its aclose() cancels the background
         # resolutions
         self._spawn = spawn
@@ -504,6 +514,7 @@ class ResolveFlow:
         full: list[RankedStream] = []
         seen = 0
         reason = "deadline"
+        post_budget_deadline: float | None = None
         phase = "background_resolve" if background else "resolve"
         progress.listen(changed)
         with self._telemetry.stage("stremio_phase", phase=phase) as stage:
@@ -512,20 +523,22 @@ class ResolveFlow:
                     changed.clear()
                     now = time.monotonic()
                     past_budget = now >= budget_ends
+                    if past_budget and post_budget_deadline is None:
+                        # Results stop being taken at the budget, but a
+                        # resolution already running may still deliver the
+                        # first stream the user asked for. Wait a short grace
+                        # for it instead of staying until the stream deadline.
+                        post_budget_deadline = now + self._post_budget_grace_s
                     if seen < len(progress.results) and not (past_budget and seen):
                         new = progress.results[seen:]
                         seen += len(new)
                         # Score only the new streams: re-sorting all of them
                         # per batch scored every stream again (10 ms per
-                        # request on x86 for 200). The stable merge keeps the
-                        # full sort's order
-                        full = list(
-                            heapq.merge(
-                                full,
-                                await self._rank(new, plugin_languages),
-                                key=lambda s: -s.rank_score,
-                            )
-                        )
+                        # request on x86 for 200). Timsort merges the two
+                        # sorted runs at C speed, where heapq.merge iterates
+                        # through the whole list in Python.
+                        full = full + await self._rank(new, plugin_languages)
+                        full.sort(key=lambda s: -s.rank_score)
                     # A site that lists dozens of links for the same hosters
                     # must not fill the probe window with them (see
                     # ``cap_links_per_hoster``). Rebuilt on every wake, so a
@@ -539,10 +552,20 @@ class ResolveFlow:
                         dead=resolution.dead_urls(),
                     )
                     resolution.update(window)
+                    # Refill and ranking can take time: judge the grace and
+                    # the deadline on the clock after them.
+                    now = time.monotonic()
                     if target > 0 and resolution.videos() >= target:
                         reason = "target"
                         break
                     if (progress.done or past_budget) and not resolution.pending():
+                        reason = "done" if progress.done else "budget"
+                        break
+                    if (
+                        past_budget
+                        and post_budget_deadline is not None
+                        and now >= post_budget_deadline
+                    ):
                         reason = "done" if progress.done else "budget"
                         break
                     remaining = deadline - now
@@ -551,6 +574,8 @@ class ResolveFlow:
                     if not past_budget:
                         # Wake at the budget to stop taking results
                         remaining = min(remaining, budget_ends - now)
+                    elif post_budget_deadline is not None:
+                        remaining = min(remaining, post_budget_deadline - now)
                     with contextlib.suppress(TimeoutError):
                         async with asyncio.timeout(remaining):
                             await changed.wait()

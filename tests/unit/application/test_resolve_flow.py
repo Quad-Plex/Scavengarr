@@ -800,6 +800,7 @@ class TestAnswerPolicy:
             Resolutions(),
             plugin_timeout_seconds=_BUDGET,
             stream_deadline_seconds=2 * _BUDGET,
+            post_budget_grace_seconds=0,
             pool=ConcurrencyPool(httpx_slots=1, pw_slots=1),
         )
 
@@ -810,6 +811,37 @@ class TestAnswerPolicy:
         assert _FIRST_DELAY <= time.monotonic() - started < _FIRST_DELAY + _SECOND_DELAY
         assert [video(uc, s) for s in streams] == ["https://cdn.example/first.mp4"]
         await eventually(lambda: len(cached_links(cache)) == 2)
+
+    async def test_a_short_grace_waits_for_a_resolution_due_after_the_budget(
+        self,
+    ) -> None:
+        """The budget stops new results, but a resolution that started just
+        before it may still deliver the stream the user asked for."""
+
+        async def _resolve(url: str, hoster: str = "") -> ResolvedStream:
+            if "slow" in url:
+                await asyncio.sleep(5)
+            return resolved(url)
+
+        uc = resolving_use_case(
+            [dict(_SLOW), dict(_FAST)],
+            _resolve,
+            config=make_config(
+                plugin_timeout_seconds=1.0,
+                answer_budget_seconds=1.0,
+                post_budget_grace_seconds=0.3,
+                stream_deadline_seconds=10.0,
+            ),
+        )
+
+        started = time.monotonic()
+        result = await uc.execute(make_request(), base_url="http://localhost:8080")
+        elapsed = time.monotonic() - started
+
+        # Without the grace cap this waits for the 5 s resolution.
+        assert [video(uc, s) for s in result] == ["https://cdn.example/fast.mp4"]
+        assert elapsed >= 1.0
+        assert elapsed < 3
 
     async def test_a_retry_past_the_budget_answers_at_once(self) -> None:
         cache = memory_cache()
