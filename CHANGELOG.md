@@ -4,6 +4,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Fixed: MegaKino Refreshes Its yg_token Cookie
+
+- MegaKino's `yg_token` cookie lives 15 minutes, but `MegakinoPlugin` cached its `_token_acquired` flag for the process lifetime, so detail pages answered the tiny JS challenge again after about 15 minutes and searches came back empty until a restart. The plugin now tracks a ten-minute monotonic deadline, refreshes a challenge with one retry of the detail page (serialized under a lock so concurrent detail challenges share one refresh), and clears the token on `cleanup()`. A failed token fetch ends the search without scraping details.
+- Tests: `test_megakino_plugin.py` (token TTL and expiry, challenge refresh and single retry, failed refresh, concurrent challenge, cleanup, search skipping without token).
+
 ### Changed: Faster Hoster Resolution and Link Validation
 
 - Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.
