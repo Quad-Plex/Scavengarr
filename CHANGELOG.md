@@ -4,6 +4,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Fixed: Health Probes Retry a HEAD 404 with a Ranged GET
+
+- `HealthProber` falls back to the ranged `GET` (`Range: bytes=0-0`) on a `HEAD` 404 as well as 405 and 501, so a site whose nginx serves `GET /` but answers `HEAD /` with 404 (oha.to) counts as reachable; challenge detection reads the GET body on that path. A 404 from both methods still scores unreachable.
+- Tests: `test_health_prober.py` (HEAD 404 falls back to GET, GET 404 stays unhealthy, a GET-body challenge after HEAD 404) and `test_plugin_health.py`.
+
 ### Changed: Faster Hoster Resolution and Link Validation
 
 - Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.
