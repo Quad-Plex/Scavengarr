@@ -4,6 +4,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Added: Oha.to Stream Source
+
+- New `oha` plugin (`plugins/oha.py`) reads Oha.to's mHub addon protocol v2 JSON API by IMDb or TMDB id for films (`/vod/source/video/<id>.json`) and series episodes (`/vod/source/series/<id>:<season>:<episode>.json`), tries the `oha.to`, `oha.cx` and `oha.online` mirrors, and answers title-only requests (Torznab and the live smoke) through IMDb Suggest. It keeps German and English audio hoster links with their quality badges, drops other audio languages, labels series links `<season>x<episode> <hoster>` for the Stremio episode filter, and probes mirrors with `GET /`, accepting a status below 400. The generated `docs/reference/plugins.md`, README/AGENTS/CONTRIBUTING counts and the live smoke entry follow the 44th plugin.
+- Tests: `test_oha_plugin.py` covers IMDb/TMDB ids, title-only Suggest fallback, de/en filtering, hoster labels, dedupe, malformed answers, failure modes and domain verification; `test_real_pages.py` reads captured film and series API answers.
+
 ### Fixed: MegaKino Refreshes Its yg_token Cookie
 
 - MegaKino's `yg_token` cookie lives 15 minutes, but `MegakinoPlugin` cached its `_token_acquired` flag for the process lifetime, so detail pages answered the tiny JS challenge again after about 15 minutes and searches came back empty until a restart. The plugin now tracks a ten-minute monotonic deadline, refreshes a challenge with one retry of the detail page (serialized under a lock so concurrent detail challenges share one refresh), and clears the token on `cleanup()`. A failed token fetch ends the search without scraping details.
