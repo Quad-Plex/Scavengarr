@@ -4,6 +4,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Fixed: 800p Quality Badges Rank as 720p
+
+- `_BADGE_TO_QUALITY` maps the non-standard `800p` badge (Oha.to lists DoodStream links with it) to the 720p tier instead of leaving the link's quality unknown until playback measurement; `quality_from_resolution()` already classifies 1280x800 video as 720p.
+- Tests: `test_release_parser.py` (`800p` and `HD-800p` badges).
+
 ### Changed: Faster Hoster Resolution and Link Validation
 
 - Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.
