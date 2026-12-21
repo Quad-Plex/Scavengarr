@@ -35,7 +35,7 @@ log = structlog.get_logger(__name__)
 _FRESH_S = 3600.0
 
 # CDN answers to a playlist that a new resolution may fix (expired token)
-_REFUSED = frozenset({403, 404, 410})
+_REFUSED = frozenset({401, 403, 404, 410})
 
 # A resolution at play time gets the stealth browser's next page; it waits
 # for one until shortly before this
@@ -146,8 +146,8 @@ class StremioLinks:
         self, link: CachedStreamLink, status: int
     ) -> CachedStreamLink | None:
         """*link* resolved again past the resolver's cache, when its CDN
-        refused it with a *status* that can mean an expired token (403, 404,
-        410).
+        refused it with a *status* that can mean an expired token (401, 403,
+        404, 410).
 
         ``None`` for other answers and when the hoster gives no video.
         """

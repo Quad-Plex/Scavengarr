@@ -91,9 +91,9 @@ def format_stream(
     quality, like other addons) and ``description`` beside it, one short
     line per fact, since long lines are cut off: the site's own title
     (release name, else title, else the reference title with the year;
-    titles get the episode for series), then language, bitrate and size, then
-    hoster and source site. The site's title shows a wrong match that the
-    reference title would hide.
+    titles get the episode for series), then language, audio layout, bitrate
+    and size, then hoster and source site. The site's title shows a wrong
+    match that the reference title would hide.
 
     ``behaviorHints.bingeGroup`` lets Stremio autoplay the next episode: it
     picks the first stream of the next episode with the same group, so the
@@ -107,12 +107,39 @@ def format_stream(
     )
     name = f"{_ADDON_NAME}\n{quality_label}" if quality_label else _ADDON_NAME
 
+    title = format_stream_title(
+        ranked,
+        reference_title=reference_title,
+        year=year,
+        season=season,
+        episode=episode,
+    )
+    details = _stream_details(ranked)
+    source = [part for part in (ranked.hoster.upper(), ranked.source_plugin) if part]
+    lines = [title, " · ".join(details), " · ".join(source)]
+
+    return StremioStream(
+        name=name,
+        description="\n".join(line for line in lines if line),
+        url=ranked.url,
+        behavior_hints=_stream_behavior_hints(ranked),
+    )
+
+
+def format_stream_title(
+    ranked: RankedStream,
+    *,
+    reference_title: str = "",
+    year: int | None = None,
+    season: int | None = None,
+    episode: int | None = None,
+) -> str:
+    """The stream's title line: measured release, else the site's title."""
     if ranked.release_name and ranked.quality_guessed:
-        title = ranked.release_name
-    elif ranked.release_name:
-        title = _with_quality(ranked.release_name, ranked.quality)
-    else:
-        title = ranked.title or reference_title
+        return ranked.release_name
+    if ranked.release_name:
+        return _with_quality(ranked.release_name, ranked.quality)
+    title = ranked.title or reference_title
     if title and not ranked.release_name:
         if season is not None and episode is not None:
             # Sites title the series; the stream was filtered to this episode
@@ -121,25 +148,26 @@ def format_stream(
                 title = f"{title} {code}"
         elif year and not ranked.title:
             title = f"{title} ({year})"
+    return title
+
+
+def _stream_details(ranked: RankedStream) -> list[str]:
     details = [ranked.language.label] if ranked.language else []
+    if ranked.audio:
+        details.append(ranked.audio)
     if ranked.bitrate_bps and ranked.bitrate_bps >= 100_000:
         details.append(f"{ranked.bitrate_bps / 1_000_000:.1f} Mbps")
     if ranked.size:
         details.append(ranked.size)
-    source = [part for part in (ranked.hoster.upper(), ranked.source_plugin) if part]
-    lines = [title, " · ".join(details), " · ".join(source)]
+    return details
 
+
+def _stream_behavior_hints(ranked: RankedStream) -> dict[str, Any]:
     language = ranked.language.code if ranked.language else "unknown"
     hints: dict[str, Any] = {"bingeGroup": f"scavengarr|{language}"}
     if ranked.release_name:
         hints["filename"] = ranked.release_name
-
-    return StremioStream(
-        name=name,
-        description="\n".join(line for line in lines if line),
-        url=ranked.url,
-        behavior_hints=hints,
-    )
+    return hints
 
 
 _MIB = 2**20

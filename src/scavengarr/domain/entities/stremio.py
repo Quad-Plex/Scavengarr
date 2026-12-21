@@ -92,6 +92,9 @@ class RankedStream:
     # The measured video bitrate (bits per second), from the playback check.
     # It breaks a quality and language tie.
     bitrate_bps: int | None = None
+    # Known audio layout (e.g. "5.1"), shown in the stream's details and set
+    # by plugins whose release data confirms it.
+    audio: str | None = None
 
 
 @dataclass(frozen=True)

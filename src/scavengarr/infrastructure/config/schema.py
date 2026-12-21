@@ -255,6 +255,19 @@ class StremioConfig(BaseModel):
         description="Multiplier for quality value in ranking score.",
     )
 
+    audio_layout_bonus: int = Field(
+        default=20,
+        ge=0,
+        le=1000,
+        description=(
+            "Ranking bonus for a stream with a surround audio layout "
+            "(5.1/6.1/7.1, from RankedStream.audio). It is reserved from the "
+            "bitrate tie-break margin so it raises 5.1 above otherwise equal "
+            "stereo streams without outranking language or video quality; 0 "
+            "disables the bonus."
+        ),
+    )
+
     hoster_scores: dict[str, int] = Field(
         default={
             "supervideo": 5,

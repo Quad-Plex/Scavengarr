@@ -153,6 +153,7 @@ class TestFilterByCategory:
 
 _STREAM_PLUGINS = (
     "megakino",
+    "scnlog_stream",
     "streamcloud",
     "streamkiste",
     "kinoger",

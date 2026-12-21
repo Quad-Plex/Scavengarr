@@ -27,6 +27,7 @@ def _stream(
     quality: StreamQuality = StreamQuality.UNKNOWN,
     language: StreamLanguage | None = None,
     bitrate_bps: int | None = None,
+    audio: str | None = None,
 ) -> RankedStream:
     return RankedStream(
         url=f"https://example.com/{hoster}",
@@ -34,6 +35,7 @@ def _stream(
         quality=quality,
         language=language,
         bitrate_bps=bitrate_bps,
+        audio=audio,
     )
 
 
@@ -273,7 +275,7 @@ class TestCustomConfig:
         result = sorter.sort([dub, sub])
 
         assert result[0].language == ENGLISH_SUB
-        assert sorter._max_bitrate_points == 44
+        assert sorter._max_bitrate_points == 24
 
     def test_a_bitrate_does_not_outrank_a_language_plus_hoster_bonus(self) -> None:
         """The largest hoster bonus is part of the margin too."""
@@ -297,7 +299,9 @@ class TestCustomConfig:
     def test_a_bitrate_does_not_outrank_a_quality_step_plus_a_hoster_bonus(
         self,
     ) -> None:
-        sorter = StreamSorter(StremioConfig(quality_multiplier=1))
+        sorter = StreamSorter(
+            StremioConfig(quality_multiplier=1, audio_layout_bonus=0)
+        )
         hd = _stream(
             quality=StreamQuality.HD_1080P,
             language=GERMAN_DUB,

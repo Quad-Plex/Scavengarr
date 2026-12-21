@@ -95,6 +95,7 @@ A video-extracting resolver sets the headers its CDN needs in `ResolvedStream.he
 | Vinovo | `Referer` and `User-Agent` |
 | StreamUp, Vidsonic, UPN Share, RPM Share | `Origin` and `Referer` of the player host |
 | FireStream, Playmate, gxplayer, fsst | none, since their URLs are signed or public |
+| GoFile (through MultiUp) | `Authorization: Bearer <guest token>`, `Cookie: accountToken=<guest token>`, `Referer` and `User-Agent` |
 | A capture (Vixeo, and Filemoon, XFS, DoodStream and SuperVideo when they capture) | `Referer` of the captured request, else the embed URL |
 
 ### Bound CDNs
@@ -108,6 +109,7 @@ The registry offers both (`bound_headers(url)`, `resolve_for_client(url, hoster,
 
 A CDN that plays the URL only for the address that resolved it answers another address with an error: `error_wrong_ip` from DoodStream's, 403 from MixDrop's and Vinovo's, 410 from fsst's.
 Such a resolver sets `address_bound = True`, the registry stamps it on the stream where it classifies the answer, and the Stremio addon sends the file through `/api/v1/stremio/proxy/{stream_id}/file`, a byte-range pass-through, instead of `/play`.
+GoFile's CDN direct links also bind to the guest token and address: the `gofile` resolver resolves `Authorization`/`Cookie` headers with `address_bound=True`, and `multiup` inherits that stream from its GoFile mirror, so the file proxy sends the guest credentials server-side and never exposes them in client `proxyHeaders`.
 
 A CDN that resets a connection that stops reading cuts a file whenever the player pauses with a full buffer, since Stremio's streaming server does not reconnect inside a response.
 veevcdn reset 10 of 10 connections left idle for 30 to 300 s, and a new `Range` request at the offset answered 206.
@@ -349,7 +351,6 @@ Its strategies, in order:
 
 - SuperVideo's CDN answers a client that runs no JavaScript with a "Loading..." page whose script redirects to a tokenized URL, so its streams fail the playback check, and its breaker pauses it until a probe finds a playlist again.
 - Vidmoly's embed page is a script redirect that sends a client without JavaScript, and on networks that block ad domains even the stealth browser, to an ad tracker, so no stream is reachable then.
-- GoFile refuses guest lookups (401 `error-notPremium`), so GoFile links do not resolve (`gofile_guest_access_refused`).
 - UPN Share and RPM Share are resolved by the flow of the player's own script and of three other implementations, since no live file was at hand to check against.
 - A network error inside a resolver that catches `httpx.HTTPError` hides the link for 15 min as a dead one.
 - A request's capture between the expiry of Filemoon's pass and the keeper's capture still meets the captcha, and the keeper follows the latest pass of the kept player hosts only.

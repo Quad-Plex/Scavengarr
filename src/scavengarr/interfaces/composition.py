@@ -61,6 +61,7 @@ from scavengarr.infrastructure.hoster_resolvers.gxplayer import GxplayerResolver
 from scavengarr.infrastructure.hoster_resolvers.mediafire import MediafireResolver
 from scavengarr.infrastructure.hoster_resolvers.mediathek import MediathekResolver
 from scavengarr.infrastructure.hoster_resolvers.mixdrop import MixdropResolver
+from scavengarr.infrastructure.hoster_resolvers.multiup import MultiupResolver
 from scavengarr.infrastructure.hoster_resolvers.pass_keeper import PassKeeper
 from scavengarr.infrastructure.hoster_resolvers.playmate import PlaymateResolver
 from scavengarr.infrastructure.hoster_resolvers.rapidgator import RapidgatorResolver
@@ -388,6 +389,7 @@ def build_hoster_resolvers(
     *resolver_cdn_precheck* off skips the resolvers' own CDN HEAD when the
     registry's playback check verifies the stream anyway.
     """
+    gofile = GoFileResolver(http_client=http_client)
     return [
         # Streaming resolvers (extract direct video URLs)
         VoeResolver(http_client=http_client, cdn_precheck=resolver_cdn_precheck),
@@ -428,7 +430,8 @@ def build_hoster_resolvers(
         ),
         # DDL resolvers (custom — non-XFS)
         MediafireResolver(http_client=http_client),
-        GoFileResolver(http_client=http_client),
+        gofile,
+        MultiupResolver(http_client=http_client, gofile=gofile),
         # The public broadcasters' own files (the mediathek plugin)
         MediathekResolver(http_client=http_client, cdn_precheck=resolver_cdn_precheck),
         # DDL resolvers (consolidated, one per GenericDDLConfig)
