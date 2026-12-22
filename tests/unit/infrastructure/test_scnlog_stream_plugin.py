@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 _PLUGIN_PATH = Path(__file__).resolve().parents[3] / "plugins" / "scnlog_stream.py"
@@ -93,11 +97,11 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
         },
         {
             "detail_url": "/foreign/stereo/",
-            "title": "Stereo.S01E01.German.DL.1080p",
+            "title": "Good.S01E01.Stereo.German.DL.1080p",
         },
         {
             "detail_url": "/foreign/nomirror/",
-            "title": "NoMirror.S01E01.German.DL.1080p",
+            "title": "Good.S01E01.NoMirror.German.DL.1080p",
         },
     ]
     plugin._paginate_search = AsyncMock(return_value=rows)  # type: ignore[method-assign]
@@ -118,7 +122,7 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
             ],
         ),
         "https://scnlog.me/foreign/stereo/": (
-            "Stereo.S01E01.German.DL.1080p.x264-GRP",
+            "Good.S01E01.Stereo.German.DL.1080p.x264-GRP",
             [
                 {
                     "hoster": "multiup",
@@ -127,7 +131,7 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
             ],
         ),
         "https://scnlog.me/foreign/nomirror/": (
-            "NoMirror.S01E01.German.DL.1080p.x264-GRP",
+            "Good.S01E01.NoMirror.German.DL.1080p.x264-GRP",
             [
                 {
                     "hoster": "nitroflare",
@@ -141,7 +145,7 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
     )
     nfos = {
         good_title: "Audio: German E-AC-3 640 kb/s (Dolby 5.1)\n",
-        "Stereo.S01E01.German.DL.1080p.x264-GRP": (
+        "Good.S01E01.Stereo.German.DL.1080p.x264-GRP": (
             "Audio: German AAC 160 kb/s @ 2.0\n"
         ),
     }
@@ -167,7 +171,7 @@ async def test_search_returns_valid_streams_and_labels_5_1_bonus() -> None:
     assert result.category == 5020
 
     stereo = results[1]
-    assert stereo.title == "Stereo.S01E01.German.DL.1080p.x264-GRP"
+    assert stereo.title == "Good.S01E01.Stereo.German.DL.1080p.x264-GRP"
     assert stereo.download_link.startswith("https://multiup.io/download/")
     assert stereo.download_links == [
         {"hoster": "multiup", "link": stereo.download_link}
@@ -613,3 +617,187 @@ async def test_nfo_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert await plugin._nfo("C") == "nfo:C"  # evicts A
     assert await plugin._nfo("A") == "nfo:A"  # fetched again
     assert len(calls) == 4
+
+
+class _FakeSite:
+    """scnlog.me over HTTP: counts the requests by kind and the open ones."""
+
+    def __init__(
+        self,
+        titles: Callable[[str, str, int], list[str]],
+        *,
+        pages: int = 1,
+        mirrors: bool = True,
+    ) -> None:
+        self._titles = titles
+        self._pages = pages
+        self._mirrors = mirrors
+        self.calls: Counter[str] = Counter()
+        self.scraped: list[str] = []
+        self.max_open: Counter[str] = Counter()
+        self._open: Counter[str] = Counter()
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self._handle))
+
+    async def _handle(self, request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        path = request.url.path
+        kind = "nfo" if path == "/nfo" else "search" if "s" in params else "detail"
+        # Detail pages and NFOs share one limit
+        group = "search" if kind == "search" else "release"
+        self.calls[kind] += 1
+        self._open[group] += 1
+        self.max_open[group] = max(self.max_open[group], self._open[group])
+        for _ in range(20):  # let every request that may start do so
+            await asyncio.sleep(0)
+        self._open[group] -= 1
+        if kind == "nfo":
+            return httpx.Response(200, text="Audio: German E-AC-3 5.1\n")
+        if kind == "detail":
+            return httpx.Response(200, text=self._detail(path))
+        page = int(params.get("page", "1"))
+        return httpx.Response(200, text=self._listing(path, params["s"], page))
+
+    def _detail(self, path: str) -> str:
+        title = path.strip("/").split("/")[-1]
+        self.scraped.append(title)
+        link = f"https://multiup.io/download/{'a' * 32}/{title}.mkv"
+        href = link if self._mirrors else "https://nitroflare.com/view/x"
+        return (
+            f'<h1 class="single-title">{title}</h1>'
+            f'<div class="download"><a href="{href}">{href}</a></div>'
+        )
+
+    def _listing(self, path: str, query: str, page: int) -> str:
+        rows = "".join(
+            f'<div class="title"><a href="{path}{title}/">{title}</a></div>'
+            for title in self._titles(path, query, page)
+        )
+        following = httpx.QueryParams({"s": query, "page": page + 1})
+        link = f'<a class="next pg" href="{path}?{following}">Next</a>'
+        return rows + (link if page < self._pages else "")
+
+
+_MOVIE = {"category": 2000}
+_SERIES = {"category": 5000, "season": 1, "episode": 1}
+
+
+def _release(name: str, request: dict[str, int]) -> str:
+    episode = ".S01E01" if "season" in request else ""
+    return f"{name}{episode}.German.1080p"
+
+
+@pytest.mark.asyncio()
+@pytest.mark.parametrize("request_args", [_MOVIE, _SERIES], ids=["movie", "series"])
+async def test_unrelated_rows_get_no_detail_page_and_no_nfo(
+    request_args: dict[str, int],
+) -> None:
+    wanted = _release("Good.Film", request_args)
+    unrelated = [_release(f"Other.Title.{n}", request_args) for n in range(30)]
+    site = _FakeSite(lambda path, query, page: [*unrelated, wanted])
+    plugin = _Plugin()
+    async with site.client() as plugin._client:
+        results = await plugin.search("Good Film", **request_args)
+
+    assert {result.title for result in results} == {wanted}
+    assert set(site.scraped) == {wanted}
+    assert site.calls["nfo"] == len(results)
+
+
+@pytest.mark.asyncio()
+@pytest.mark.parametrize("request_args", [_MOVIE, _SERIES], ids=["movie", "series"])
+async def test_only_unrelated_rows_cost_a_few_detail_pages(
+    request_args: dict[str, int],
+) -> None:
+    site = _FakeSite(
+        lambda path, query, page: [
+            _release(f"Other.Title.{page}x{n}", request_args) for n in range(20)
+        ],
+        pages=10,
+    )
+    plugin = _Plugin()
+    plugin._max_results = 100
+    async with site.client() as plugin._client:
+        await plugin.search("Good Film", **request_args)
+
+    # relevant_hits() lets the site's first three hits through
+    assert site.calls["detail"] <= 3
+    assert site.calls["nfo"] <= 3
+
+
+@pytest.mark.asyncio()
+@pytest.mark.parametrize("mirrors", [True, False], ids=["mirrors", "no-mirrors"])
+@pytest.mark.parametrize("request_args", [_MOVIE, _SERIES], ids=["movie", "series"])
+async def test_one_search_loads_at_most_twenty_detail_pages(
+    request_args: dict[str, int], mirrors: bool
+) -> None:
+    def titles(path: str, query: str, page: int) -> list[str]:
+        kind = query.replace(" ", ".")
+        return [_release(f"Good.Film.{kind}.{n}", request_args) for n in range(60)]
+
+    site = _FakeSite(titles, mirrors=mirrors)
+    plugin = _Plugin()
+    async with site.client() as plugin._client:
+        results = await plugin.search("Good Film", **request_args)
+
+    assert site.calls["detail"] == 20
+    assert site.calls["nfo"] == len(results) == (20 if mirrors else 0)
+
+
+@pytest.mark.asyncio()
+async def test_long_movie_names_of_the_german_section_are_scraped() -> None:
+    def titles(path: str, query: str, page: int) -> list[str]:
+        if path == "/movies/":
+            return [f"Good.Film.{n}.German" for n in range(60)]
+        return ["Good.Film.2024.Extended.Cut.German.DL.1080p.BluRay.x264-GRP"]
+
+    site = _FakeSite(titles)
+    plugin = _Plugin()
+    async with site.client() as plugin._client:
+        await plugin.search("Good Film", category=2000)
+
+    assert "Good.Film.2024.Extended.Cut.German.DL.1080p.BluRay.x264-GRP" in site.scraped
+
+
+@pytest.mark.asyncio()
+async def test_nfo_is_read_only_for_kept_rows() -> None:
+    site = _FakeSite(
+        lambda path, query, page: [f"Good.Film.{n}.German" for n in range(3)],
+    )
+    plugin = _Plugin()
+    plugin._max_results = 2
+    async with site.client() as plugin._client:
+        results = await plugin.search("Good Film", category=2000)
+
+    assert len(results) == 2
+    assert site.calls["nfo"] == 2
+
+
+@pytest.mark.asyncio()
+async def test_apostrophe_in_the_query_keeps_every_release() -> None:
+    names = [f"Goods.Film.{n}.German.1080p" for n in range(8)]
+    site = _FakeSite(lambda path, query, page: names)
+    plugin = _Plugin()
+    async with site.client() as plugin._client:
+        results = await plugin.search("Good's Film", category=2000)
+
+    assert {result.title for result in results} == set(names)
+
+
+@pytest.mark.asyncio()
+async def test_parallel_searches_share_the_request_limit() -> None:
+    def titles(path: str, query: str, page: int) -> list[str]:
+        name = query.split(" S01E01")[0].replace(" ", ".")
+        return [f"{name}.S01E01.German.{n}" for n in range(20)]
+
+    site = _FakeSite(titles)
+    plugin = _Plugin()
+    plugin._max_concurrent = 3  # a config override comes after the constructor
+    async with site.client() as plugin._client:
+        await asyncio.gather(
+            *(plugin.search(f"Good Show {n}", **_SERIES) for n in range(4))
+        )
+
+    assert site.calls["detail"] == 80
+    assert site.max_open["release"] == 3

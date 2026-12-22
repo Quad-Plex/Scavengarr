@@ -19,12 +19,14 @@ import asyncio
 import importlib.util
 import re
 import sys
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
 
 from scavengarr.domain.plugins.base import SearchResult
 from scavengarr.infrastructure.hoster_resolvers import extract_domain
 from scavengarr.infrastructure.plugins.categories import served_category
+from scavengarr.infrastructure.plugins.relevance import relevant_hits
 
 
 def _load_base():
@@ -85,6 +87,9 @@ _SERIES_PATHS = ("foreign/german/",)
 _OFFERED_CATEGORIES = (2000, 2010, 5000, 5020)
 _NFO_CACHE_MAX = 256
 _VALIDATION_BATCH_SIZE = 8
+# Rows of one search() call that get a detail page (and at most one NFO each)
+_MAX_DETAIL_ROWS = 20
+_APOSTROPHES_RE = re.compile(r"['’`´]")
 _TRACK_LINE_RE = re.compile(r"(?i)^\s*(?:#\s*\d+|track\s*#?\s*\d+)\b")
 
 
@@ -192,6 +197,34 @@ def _matches_episode(title: str, season: int | None, episode: int | None) -> boo
     return int(match.group(1)) == season and int(match.group(2)) == episode
 
 
+def _select_rows(
+    groups: list[list[dict[str, str]]],
+    query: str,
+    season: int | None,
+    episode: int | None,
+) -> list[dict[str, str]]:
+    """The rows worth a detail page: the relevant ones, *groups* taking turns."""
+    unique = {
+        row["detail_url"]: (index, row)
+        for index, rows in enumerate(groups)
+        for row in rows
+        if _matches_episode(row["title"], season, episode)
+    }
+    rows = list(unique.values())
+
+    def title(hit: tuple[int, dict[str, str]]) -> str:
+        return hit[1]["title"]
+
+    # Release names drop apostrophes ("Grey's" is "Greys"), the word match
+    # of relevant_hits() splits at them
+    joined = _APOSTROPHES_RE.sub("", query)
+    hits = relevant_hits(rows, joined, title, fallback=0) or relevant_hits(
+        rows, query, title
+    )
+    ranked = [[row for group, row in hits if group == i] for i in range(len(groups))]
+    return [row for turn in zip_longest(*ranked) for row in turn if row is not None]
+
+
 class ScnlogStreamPlugin(_base.ScnlogPlugin):
     """Scnlog German movie/series releases with optional 5.1 audio labels."""
 
@@ -202,6 +235,20 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
     # Successful NFOs by release title: NFOs do not change, and the same
     # release is validated again on later requests (the search cache expires).
     _nfo_cache: dict[str, str]
+
+    # Shared by parallel searches; made on first use, after the config
+    # override of ``_max_concurrent``
+    _request_slots: asyncio.Semaphore | None = None
+
+    def _slots(self) -> asyncio.Semaphore:
+        slots = self._request_slots
+        if slots is None:
+            slots = self._request_slots = self._new_semaphore()
+        return slots
+
+    async def cleanup(self) -> None:
+        self._request_slots = None
+        await super().cleanup()
 
     async def _nfo(self, title: str) -> str | None:
         """The release NFO, remembered per title after a successful fetch.
@@ -227,7 +274,8 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
 
     async def _build_result(self, item: dict[str, str]) -> SearchResult | None:
         detail_url = urljoin(self.base_url, item["detail_url"])
-        title, links = await self._scrape_detail(detail_url)
+        async with self._slots():
+            title, links = await self._scrape_detail(detail_url)
         title = title or item["title"]
         if not title:
             return None
@@ -242,22 +290,23 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
         )
         if not multiup:
             return None
-        nfo = await self._nfo(title)
-        audio_layout = "5.1" if nfo and has_german_51(nfo) else None
-        link: dict[str, str] = {"hoster": "multiup", "link": multiup}
-        metadata: dict[str, str] = {}
-        if audio_layout is not None:
-            link["audio_layout"] = audio_layout
-            metadata["audio_layout"] = audio_layout
         return SearchResult(
             title=title,
             release_name=title,
             download_link=multiup,
-            download_links=[link],
+            download_links=[{"hoster": "multiup", "link": multiup}],
             source_url=detail_url,
             category=_base._row_category(item),
-            metadata=metadata,
+            metadata={},
         )
+
+    async def _label_audio(self, result: SearchResult) -> None:
+        async with self._slots():
+            nfo = await self._nfo(result.title)
+        if nfo and has_german_51(nfo):
+            result.metadata["audio_layout"] = "5.1"
+            for link in result.download_links or []:
+                link["audio_layout"] = "5.1"
 
     async def _movie_path_rows(
         self, query: str, category: int | None
@@ -284,24 +333,6 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
             raise errors[0]
         return rows
 
-    @staticmethod
-    def _prepare_candidates(
-        rows: list[dict[str, str]],
-        season: int | None,
-        episode: int | None,
-        seen: set[str],
-    ) -> list[dict[str, str]]:
-        candidates: list[dict[str, str]] = []
-        for row in rows:
-            detail_url = row.get("detail_url")
-            if not detail_url or detail_url in seen:
-                continue
-            if not _matches_episode(row.get("title", ""), season, episode):
-                continue
-            seen.add(detail_url)
-            candidates.append(row)
-        return candidates
-
     def _collect_results(self, raw: list[object]) -> list[SearchResult]:
         results: list[SearchResult] = []
         for result in raw:
@@ -311,35 +342,23 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
                 self._log.warning("scnlog_stream_error", error=str(result))
         return results
 
-    async def _validate_rows(
-        self,
-        rows: list[dict[str, str]],
-        season: int | None,
-        episode: int | None,
-        seen: set[str],
-    ) -> list[SearchResult]:
-        candidates = self._prepare_candidates(rows, season, episode, seen)
-        if not candidates:
-            return []
-
-        sem = self._new_semaphore()
+    async def _validate_rows(self, rows: list[dict[str, str]]) -> list[SearchResult]:
         results: list[SearchResult] = []
         target = self.effective_max_results
-        for start in range(0, len(candidates), _VALIDATION_BATCH_SIZE):
-            batch = candidates[start : start + _VALIDATION_BATCH_SIZE]
-
-            async def _bounded(item: dict[str, str]) -> SearchResult | None:
-                async with sem:
-                    return await self._build_result(item)
-
+        for start in range(0, len(rows), _VALIDATION_BATCH_SIZE):
             raw = await asyncio.gather(
-                *[_bounded(item) for item in batch],
+                *map(self._build_result, rows[start : start + _VALIDATION_BATCH_SIZE]),
                 return_exceptions=True,
             )
             results.extend(self._collect_results(list(raw)))
             if len(results) >= target:
                 break
-        return results[:target]
+        results = results[:target]
+        labelled = await asyncio.gather(
+            *map(self._label_audio, results), return_exceptions=True
+        )
+        self._collect_results(list(labelled))  # logs a failure, keeps the row
+        return results
 
     async def _search_movies(
         self,
@@ -363,10 +382,8 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
                 groups.append(outcome)
         if not groups:
             raise errors[0]
-        interleaved: list[dict[str, str]] = []
-        for index in range(max((len(group) for group in groups), default=0)):
-            interleaved.extend(group[index] for group in groups if index < len(group))
-        return await self._validate_rows(interleaved, season, episode, set())
+        rows = _select_rows(groups, query, season, episode)
+        return await self._validate_rows(rows[:_MAX_DETAIL_ROWS])
 
     async def _search_series(
         self,
@@ -375,19 +392,24 @@ class ScnlogStreamPlugin(_base.ScnlogPlugin):
         season: int | None,
         episode: int | None,
     ) -> list[SearchResult]:
-        seen: set[str] = set()
         path = "foreign/german/"
+        tried: list[dict[str, str]] = []
         if season is not None and episode is not None:
-            episode_rows = await self._paginate_search(
+            found = await self._paginate_search(
                 f"{query} S{season:02d}E{episode:02d}", path, category
             )
-            results = await self._validate_rows(episode_rows, season, episode, seen)
-            if results:
+            tried = _select_rows([found], query, season, episode)[:_MAX_DETAIL_ROWS]
+            results = await self._validate_rows(tried)
+            if results or len(tried) == _MAX_DETAIL_ROWS:
                 return results
-            fallback_rows = await self._paginate_search(query, path, category)
-            return await self._validate_rows(fallback_rows, season, episode, seen)
-        rows = await self._paginate_search(query, path, category)
-        return await self._validate_rows(rows, season, episode, seen)
+        found = await self._paginate_search(query, path, category)
+        seen = {row["detail_url"] for row in tried}
+        rows = [
+            row
+            for row in _select_rows([found], query, season, episode)
+            if row["detail_url"] not in seen
+        ]
+        return await self._validate_rows(rows[: _MAX_DETAIL_ROWS - len(tried)])
 
     async def search(
         self,
