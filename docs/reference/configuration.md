@@ -189,6 +189,14 @@ Unprefixed `CACHE_*` variables are not read.
 | `SCAVENGARR_STREMIO_VERIFY_HLS_SEGMENT` | bool | `true` | Before a StreamUp (filmpalast) HLS stream is offered, fetch the first bytes of one segment (4 s in total, at most one segment per stream, in parallel for all candidates). A 403, 404 or 410 drops the stream; a timeout or network error keeps it. |
 | `SCAVENGARR_STREMIO_VERIFY_STREAMS` | bool | `true` | Check every resolved video URL before returning it (first bytes with the playback headers); error pages, HTML and broken HLS playlists are dropped instead of shown in Stremio. Off, only resolvers without a check of their own (SuperVideo) are checked. |
 
+### `voe`
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `SCAVENGARR_VOE_DISCOVERY_WINDOW` | int | `12` | How many mirror candidates a background discovery probes when the known mirrors fail. |
+| `SCAVENGARR_VOE_EMBED_DEADLINE_SECONDS` | float | `5.0` | Soft deadline for fetching the embed and its mirrors, in seconds, before extraction and playback verification. |
+| `SCAVENGARR_VOE_FAILURE_COOLDOWN_SECONDS` | float | `3600.0` | How long a mirror that answered blocked (403/5xx, timeout) or that 404ed every id stays out of the active pool, in seconds. |
+
 ### `scoring`
 
 | Variable | Type | Default | Description |
