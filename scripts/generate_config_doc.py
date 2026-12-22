@@ -48,6 +48,7 @@ _SECTIONS = (
     "logging",
     "cache",
     "stremio",
+    "voe",
     "scoring",
     "telemetry",
     "watchdog",
