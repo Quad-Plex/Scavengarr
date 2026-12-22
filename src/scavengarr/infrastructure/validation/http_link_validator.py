@@ -147,7 +147,11 @@ class HttpLinkValidator:
         if _settles(status):
             self._prefer_get_until.pop(host, None)
             return status
-        status = await self._try_get(url)
+        try:
+            status = await self._try_get(url, first_contact=prefer_get)
+        except _Unreachable:
+            self._prefer_get_until.pop(host, None)
+            raise
         if head_refused and status is not None and status < 400:
             # HEAD is refused but GET works: skip HEAD for this host's other
             # links for a while.
@@ -259,11 +263,12 @@ class HttpLinkValidator:
             log.debug("link_head_failed", url=url, error=str(e))
             return None
 
-    async def _try_get(self, url: str) -> int | None:
+    async def _try_get(self, url: str, *, first_contact: bool) -> int | None:
         """The GET fallback's status, ``None`` after a timeout or an error.
 
         Streamed: only the status matters, the body (possibly the whole
-        file) is never downloaded.
+        file) is never downloaded. As the link's *first_contact* (HEAD was
+        skipped) it raises ``_Unreachable`` when no connection could be made.
         """
         try:
             async with self.http_client.stream(
@@ -279,11 +284,17 @@ class HttpLinkValidator:
             log.debug("link_get_fallback_result", url=url, status_code=status)
             return status
 
-        except TimeoutException:
+        except TimeoutException as e:
+            if first_contact and isinstance(e, ConnectTimeout):
+                log.debug("link_get_connect_failed", url=url, error=str(e))
+                raise _Unreachable from e
             log.warning("link_validation_timeout", url=url, timeout=self.timeout)
             return None
 
         except HTTPError as e:
+            if first_contact and isinstance(e, ConnectError):
+                log.debug("link_get_connect_failed", url=url, error=str(e))
+                raise _Unreachable from e
             log.warning("link_validation_http_error", url=url, error=str(e))
             return None
 
