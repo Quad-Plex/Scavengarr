@@ -4,6 +4,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Fixed: 800p Quality Badges Rank as 720p
+
+- `_BADGE_TO_QUALITY` maps the non-standard `800p` badge (Oha.to lists DoodStream links with it) to the 720p tier instead of leaving the link's quality unknown until playback measurement; `quality_from_resolution()` already classifies 1280x800 video as 720p.
+- Tests: `test_release_parser.py` (`800p` and `HD-800p` badges).
+
 ### Fixed: Health Probes Retry a HEAD 404 with a Ranged GET
 
 - `HealthProber` falls back to the ranged `GET` (`Range: bytes=0-0`) on a `HEAD` 404 as well as 405 and 501, so a site whose nginx serves `GET /` but answers `HEAD /` with 404 (oha.to) counts as reachable; challenge detection reads the GET body on that path. A 404 from both methods still scores unreachable.

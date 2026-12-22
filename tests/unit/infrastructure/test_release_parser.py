@@ -72,6 +72,8 @@ class TestBadgeQuality:
             ("Full-HD", StreamQuality.HD_1080P),
             ("4K/UHD", StreamQuality.UHD_4K),
             ("2160p", StreamQuality.UHD_4K),
+            ("800p", StreamQuality.HD_720P),
+            ("HD-800p", StreamQuality.HD_720P),
             ("1080p/5.1", StreamQuality.HD_1080P),
             ("SD-480p", StreamQuality.SD),
             ("CAM", StreamQuality.CAM),

@@ -30,6 +30,7 @@ _BADGE_TO_QUALITY: dict[str, StreamQuality] = {
     "BDRIP": StreamQuality.HD_1080P,
     "BLURAY": StreamQuality.HD_1080P,
     "720P": StreamQuality.HD_720P,
+    "800P": StreamQuality.HD_720P,
     "HD": StreamQuality.HD_720P,
     "WEBRIP": StreamQuality.HD_720P,
     "WEBDL": StreamQuality.HD_720P,
