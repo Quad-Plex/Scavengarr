@@ -272,6 +272,7 @@ The search runner counts the dropped results per plugin in the plugins' long-ter
 ### Resolution
 
 Resolution starts while the plugins still search (`HosterResolution` in `application/stremio/resolution.py`).
+A result's dead alternatives, which link validation rejected, are left out: when a result carries a non-empty `validated_links`, the stream converter keeps only those links from its `download_links`.
 Each batch of results is ranked with the ones before, and among the top `stremio.max_probe_count` streams each hoster's best link resolves through `HosterResolverRegistry.resolve`, at most `stremio.probe_concurrency` at once.
 Before the window, `stremio.max_links_per_hoster` (2 in production) keeps each hoster and language's best links, so a site that lists dozens of links for the same hosters cannot fill it; a link whose stream already resolved is exempt and stays.
 The streams of one hoster and language resolve in rank order: the next one only after the better one failed, and none while one runs or after one resolved.
