@@ -43,6 +43,16 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 - Config: `voe.failure_cooldown_seconds`, `voe.discovery_window`, `voe.embed_deadline_seconds`; the generated configuration reference and `data/config.yaml` carry them.
 - Tests: `test_voe_resolver.py`, `test_voe_config.py`, the resolver wiring test and the registry no-dead-cache test.
 
+### Added: Oha.to Stream Source
+
+- New `oha` plugin (`plugins/oha.py`) reads Oha.to's mHub addon protocol v2 JSON API by IMDb or TMDB id for films (`/vod/source/video/<id>.json`) and series episodes (`/vod/source/series/<id>:<season>:<episode>.json`), tries the `oha.to`, `oha.cx` and `oha.online` mirrors, and answers title-only requests (Torznab and the live smoke) through IMDb Suggest. It keeps German and English audio hoster links with their quality badges, drops other audio languages, labels series links `<season>x<episode> <hoster>` for the Stremio episode filter, and probes mirrors with `GET /`, accepting a status below 400. The generated `docs/reference/plugins.md`, README/AGENTS/CONTRIBUTING counts and the live smoke entry follow the 44th plugin.
+- Tests: `test_oha_plugin.py` covers IMDb/TMDB ids, title-only Suggest fallback, de/en filtering, hoster labels, dedupe, malformed answers, failure modes and domain verification; `test_real_pages.py` reads captured film and series API answers.
+
+### Fixed: MegaKino Refreshes Its yg_token Cookie
+
+- MegaKino's `yg_token` cookie lives 15 minutes, but `MegakinoPlugin` cached its `_token_acquired` flag for the process lifetime, so detail pages answered the tiny JS challenge again after about 15 minutes and searches came back empty until a restart. The plugin now tracks a ten-minute monotonic deadline, refreshes a challenge with one retry of the detail page (serialized under a lock so concurrent detail challenges share one refresh), and clears the token on `cleanup()`. A failed token fetch ends the search without scraping details.
+- Tests: `test_megakino_plugin.py` (token TTL and expiry, challenge refresh and single retry, failed refresh, concurrent challenge, cleanup, search skipping without token).
+
 ### Changed: Faster Hoster Resolution and Link Validation
 
 - Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.

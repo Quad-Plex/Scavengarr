@@ -153,6 +153,7 @@ class TestFilterByCategory:
 
 _STREAM_PLUGINS = (
     "megakino",
+    "oha",
     "streamcloud",
     "streamkiste",
     "kinoger",

@@ -104,7 +104,7 @@ flowchart LR
 
 ### Sources and hosters
 
-- 43 plugins for streaming, direct-download and anime sites, mostly German-language — see the [plugin list](docs/reference/plugins.md)
+- 44 plugins for streaming, direct-download and anime sites, mostly German-language — see the [plugin list](docs/reference/plugins.md)
 - 63 hoster resolvers (streaming hosters, direct-download hosters, XFS-based hosters)
 - The public broadcasters' mediatheken (German, Austrian and Swiss): films, documentaries and series episodes from the broadcasters' own files, without a hoster
 - Two engines: `httpx` for static pages and APIs, a real browser (Patchright/Playwright) for sites that need JavaScript
@@ -264,7 +264,7 @@ Every setting can also come from the environment: a section's key as `SCAVENGARR
 
 ## Supported sources
 
-Scavengarr ships 43 plugins: streaming sites (used by the Stremio addon), direct-download sites (served via Torznab), anime sites and the public broadcasters' mediatheken, most of them German-language. Six of them use the browser engine, the rest plain HTTP.
+Scavengarr ships 44 plugins: streaming sites (used by the Stremio addon), direct-download sites (served via Torznab), anime sites and the public broadcasters' mediatheken, most of them German-language. Six of them use the browser engine, the rest plain HTTP.
 
 The complete, generated list with domains, content type, engine and languages is in **[docs/reference/plugins.md](docs/reference/plugins.md)**. Sites change often. In Stremio searches, a plugin that keeps failing is skipped by the circuit breaker, and a site that does not answer by the health check, until it is back; Torznab requests still reach it.
 

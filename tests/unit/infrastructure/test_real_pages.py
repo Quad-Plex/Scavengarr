@@ -911,6 +911,58 @@ class TestEinschalten:
         assert result.metadata["genres"] == "Drama, Historie"
 
 
+class TestOha:
+    """Real API answers for a film and a series episode (captured 2026-12-21)."""
+
+    def test_movie_links_keep_de_en_and_drop_other_languages(self) -> None:
+        module = _plugin_module("oha")
+        links = module._links_from_sources(_json("oha", "movie-inception")["sources"])
+
+        assert links[0] == {
+            "hoster": "voe",
+            "link": "https://voe.sx/e/e0criq07cwrk",
+            "language": "German",
+        }
+        assert [link["link"] for link in links] == [
+            "https://voe.sx/e/e0criq07cwrk",
+            "https://vidsonic.net/e/8zwnbxa44ivc",
+            "https://dood.to/e/lyng9y8m1x4j",
+            "https://supervideo.cc/e/j6cy8xunhtk6",
+            "https://dood.yt/w/CGBKR6qVzL",
+            "https://voe.sx/lb7kmulv4yzs",
+            "https://dood.to/e/gsoim06ntct5",
+            "https://dood.yt/w/QrV94uBqro",
+            "https://dood.yt/w/oGyIuYePlL",
+            "https://dood.to/d/vkm4wsplshwt",
+            "https://dood.yt/w/VLIBBNH3rQ",
+            "https://dood.yt/w/LkbnsdGMsH",
+            "https://dood.yt/w/nVaSdBHGgj",
+            "https://vidoza.net/m54ggdriq6sw.html",
+        ]
+        assert {link["language"] for link in links} == {"German", "English"}
+        assert links[1]["quality"] == "1080p"
+        assert "label" not in links[0]
+
+    def test_series_links_carry_their_episode_label(self) -> None:
+        module = _plugin_module("oha")
+        links = module._links_from_sources(
+            _json("oha", "series-breaking-bad-s1e1")["sources"],
+            season=1,
+            episode=1,
+        )
+
+        assert len(links) == 18
+        assert {link["label"].split()[0] for link in links} == {"1x1"}
+        assert {link["hoster"] for link in links} == {
+            "dood",
+            "filemoon",
+            "streamtape",
+            "vidoza",
+            "voe",
+        }
+        assert {link["language"] for link in links} == {"German", "English"}
+
+
 class TestFireani:
     """The search page (a Nuxt payload) and the answers of the site's
     AnimeService RPC (captured 2026-10-06)."""

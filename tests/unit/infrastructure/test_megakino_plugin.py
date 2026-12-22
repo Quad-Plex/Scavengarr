@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import importlib.util
+import time
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock
@@ -720,7 +722,7 @@ class TestSeasonEpisodeAndPages:
         )
         mock_client.get = AsyncMock(return_value=_mock_response(_SERIES_DETAIL_HTML))
         plug._client = mock_client
-        plug._token_acquired = True
+        plug._token_expires_at = float("inf")
 
         results = await plug.search("penguin", season=2, episode=1)
 
@@ -737,7 +739,7 @@ class TestSeasonEpisodeAndPages:
         )
         mock_client.get = AsyncMock(return_value=_mock_response(_SERIES_DETAIL_HTML))
         plug._client = mock_client
-        plug._token_acquired = True
+        plug._token_expires_at = float("inf")
 
         results = await plug.search("penguin", season=1, episode=99)
 
@@ -1086,3 +1088,142 @@ async def test_a_search_page_that_times_out_is_a_timeout() -> None:
 
     with pytest.raises(TimeoutError):
         await plugin.search("batman")
+
+
+_TOKEN_CHALLENGE_HTML = (
+    '<!doctype html><meta charset="utf-8">\n'
+    "<script>\n"
+    '  fetch("/index.php?yg=token",{credentials:"include"})\n'
+    '    .then(function(){ location.replace("/films/123-x.html") })\n'
+    "    .catch(function(){ location.reload() });\n"
+    "</script>\n"
+)
+
+
+class TestMegakinoTokenRefresh:
+    """The yg_token cookie expires after 15 minutes and detail pages answer
+    with a tiny JS challenge once it does; the plugin must refresh it."""
+
+    @pytest.mark.asyncio
+    async def test_fresh_token_is_not_refetched(self) -> None:
+        plug = _make_plugin()
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=_mock_response("", 204))
+        plug._client = mock_client
+        plug.base_url = "https://megakino33.com"
+        plug._token_expires_at = time.monotonic() + 600
+
+        assert await plug._ensure_token() is True
+
+        mock_client.get.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_expired_token_is_refreshed(self) -> None:
+        plug = _make_plugin()
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=_mock_response("", 204))
+        plug._client = mock_client
+        plug.base_url = "https://megakino33.com"
+        plug._token_expires_at = 1.0  # monotonic clock is far past this
+
+        assert await plug._ensure_token() is True
+
+        mock_client.get.assert_awaited_once()
+        assert plug._token_expires_at > time.monotonic()
+        assert plug._token_generation == 1
+
+    @pytest.mark.asyncio
+    async def test_detail_token_challenge_refreshes_and_retries(self) -> None:
+        plug = _make_plugin()
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(
+            side_effect=[
+                _mock_response(_TOKEN_CHALLENGE_HTML, 200),  # detail challenge
+                _mock_response("", 204),  # fresh yg_token
+                _mock_response(_FILM_DETAIL_HTML, 200),  # detail retry
+            ]
+        )
+        plug._client = mock_client
+        plug.base_url = "https://megakino33.com"
+
+        found = await plug._scrape_detail(
+            {"url": "https://megakino33.com/films/123-x.html"}
+        )
+
+        assert found is not None
+        assert found.title == "The LEGO Movie 2"
+        assert len(found.download_links) == 2
+        calls = [str(call.args[0]) for call in mock_client.get.call_args_list]
+        assert calls == [
+            "https://megakino33.com/films/123-x.html",
+            "https://megakino33.com/index.php?yg=token",
+            "https://megakino33.com/films/123-x.html",
+        ]
+        assert plug._token_expires_at > time.monotonic()
+        assert plug._token_generation == 1
+
+    @pytest.mark.asyncio
+    async def test_failed_token_refresh_skips_the_retry(self) -> None:
+        plug = _make_plugin()
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(
+            side_effect=[
+                _mock_response(_TOKEN_CHALLENGE_HTML, 200),
+                _mock_response("", 503),
+            ]
+        )
+        plug._client = mock_client
+        plug.base_url = "https://megakino33.com"
+
+        found = await plug._scrape_detail(
+            {"url": "https://megakino33.com/films/123-x.html"}
+        )
+
+        assert found is None
+        assert mock_client.get.await_count == 2
+        assert plug._token_expires_at == 0.0
+
+    @pytest.mark.asyncio
+    async def test_concurrent_challenges_share_one_refresh(self) -> None:
+        plug = _make_plugin()
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=_mock_response("", 204))
+        plug._client = mock_client
+        plug.base_url = "https://megakino33.com"
+
+        first, second = await asyncio.gather(
+            plug._ensure_token(force=True, seen_generation=0),
+            plug._ensure_token(force=True, seen_generation=0),
+        )
+
+        assert first is True
+        assert second is True
+        assert mock_client.get.await_count == 1
+        assert plug._token_generation == 1
+
+    @pytest.mark.asyncio
+    async def test_search_skips_details_without_a_token(self) -> None:
+        plug = _make_plugin()
+        plug._ensure_client = AsyncMock()
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock(
+            return_value=[{"title": "Batman", "url": "https://site.example/1"}]
+        )
+        plug._ensure_token = AsyncMock(return_value=False)
+        plug._scrape_detail = AsyncMock()
+
+        assert await plug.search("Batman") == []
+        plug._scrape_detail.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cleanup_forgets_the_token(self) -> None:
+        plug = _make_plugin()
+        mock_client = AsyncMock()
+        plug._client = mock_client
+        plug._token_expires_at = 123.0
+        plug._token_generation = 1
+
+        await plug.cleanup()
+
+        assert plug._token_expires_at == 0.0
+        assert plug._token_generation == 0
