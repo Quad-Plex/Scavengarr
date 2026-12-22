@@ -54,6 +54,7 @@ How the plugins work: [Plugins](../current/plugins.md).
 | `nox` | nox.to | 1 | Downloads | httpx | de |
 | `oha` | oha.to | 2 | Streams | httpx | de |
 | `scnlog` | scnlog.me | 0 | Downloads | httpx | de |
+| `scnlog_stream` | scnlog.me | 0 | Streams | httpx | de, en |
 | `scnsrc` | www.scnsrc.me | 5 | Downloads | Playwright | en |
 | `serienfans` | serienfans.org | 0 | Downloads | httpx | de |
 | `serienjunkies` | serienjunkies.org | 0 | Downloads | httpx | de |

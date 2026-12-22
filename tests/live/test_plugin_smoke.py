@@ -64,6 +64,7 @@ HTTPX_PLUGINS: list[tuple[str, str]] = [
     ("nox", "Iron Man"),
     ("oha", "Iron Man"),
     ("scnlog", "Iron Man"),
+    ("scnlog_stream", "Iron Man"),
     ("serienfans", "Breaking Bad"),
     ("serienjunkies", "Iron Man"),
     ("myboerse", "Iron Man"),

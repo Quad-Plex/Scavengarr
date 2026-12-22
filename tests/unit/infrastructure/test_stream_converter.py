@@ -544,3 +544,42 @@ class TestLinkKeyCompatibility:
         streams = convert_search_results([result])
         assert len(streams) == 1
         assert streams[0].hoster == "filemoon"
+
+
+class TestAudioLayout:
+    """The 5.1 label uses the distinct ``audio_layout`` key."""
+
+    def test_link_audio_layout_is_kept(self) -> None:
+        result = _make_result(
+            download_links=[
+                {
+                    "hoster": "multiup",
+                    "link": "https://multiup.io/download/x/movie.mkv",
+                    "audio_layout": "5.1",
+                }
+            ]
+        )
+        streams = convert_search_results([result])
+        assert streams[0].audio == "5.1"
+
+    def test_metadata_audio_layout_is_kept(self) -> None:
+        result = _make_result(
+            download_link="https://multiup.io/download/x/movie.mkv",
+            download_links=None,
+            metadata={"audio_layout": "5.1"},
+        )
+        streams = convert_search_results([result])
+        assert streams[0].audio == "5.1"
+
+    def test_existing_audio_metadata_is_not_a_layout(self) -> None:
+        result = _make_result(
+            download_links=[
+                {
+                    "hoster": "multiup",
+                    "link": "https://multiup.io/download/x/movie.mkv",
+                }
+            ],
+            metadata={"audio": "AC3"},
+        )
+        streams = convert_search_results([result])
+        assert streams[0].audio is None

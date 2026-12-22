@@ -135,6 +135,7 @@ def _convert_single_result(
             size = link.get("size") or result.size
             label = link.get("label") or ""
             label_season, label_episode = parse_episode_from_label(label)
+            audio = link.get("audio_layout") or result.metadata.get("audio_layout")
 
             streams.append(
                 RankedStream(
@@ -150,6 +151,7 @@ def _convert_single_result(
                     link_label=label,
                     label_season=label_season,
                     label_episode=label_episode,
+                    audio=str(audio) if audio else None,
                 )
             )
     elif result.download_link:
@@ -164,6 +166,7 @@ def _convert_single_result(
             plugin_default_language=plugin_default_language,
         )
         hoster = _hoster_name(result.download_link, "", canonical_hoster)
+        audio = result.metadata.get("audio_layout")
 
         streams.append(
             RankedStream(
@@ -176,6 +179,7 @@ def _convert_single_result(
                 release_name=result.release_name,
                 title=result.title,
                 source_plugin=source_plugin,
+                audio=str(audio) if audio else None,
             )
         )
 

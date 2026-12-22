@@ -302,12 +302,12 @@ Streams are ranked with a weighted score (`infrastructure/stremio/stream_sorter.
 
 ```text
 rank_score = language_score + quality.value * quality_multiplier
-             + bitrate_points + hoster_bonus
+             + audio_bonus + bitrate_points + hoster_bonus
 ```
 
-`bitrate_points` is the measured bitrate in Mbps, capped below the smallest gap between two language scores (49 with the deployed scores) and below one quality step, so it settles streams of the same quality and language without outranking either.
+`audio_bonus` is `stremio.audio_layout_bonus` (20 by default) for a stream whose `RankedStream.audio` names a surround layout (5.1, 6.1 or 7.1); a 5.1 stream therefore ranks above an otherwise equal stereo stream. `bitrate_points` is the measured bitrate in Mbps, capped below the smallest gap between two language scores (49 with the deployed scores) and below one quality step; the audio bonus is reserved from that tie-break margin, leaving 24 bitrate points with the deployed scores and default bonus, so neither audio nor bitrate outranks language or video quality.
 
-The language scores, the score of an unknown language, the quality multiplier and the hoster bonuses are settings ([Configuration](#configuration)).
+The language scores, the score of an unknown language, the quality multiplier, the audio-layout bonus and the hoster bonuses are settings ([Configuration](#configuration)).
 The quality values are fixed in `StreamQuality` (`domain/entities/stremio.py`):
 
 | Quality | Value |
@@ -355,7 +355,7 @@ Each stream carries:
 - `url`: `/api/v1/stremio/play/{stream_id}` for a file, `/api/v1/stremio/proxy/{stream_id}/scavengarr.m3u8` for an HLS stream, `/api/v1/stremio/proxy/{stream_id}/file` for an address-bound or idle-reset file.
 - `behaviorHints`: `bingeGroup` on every stream, `filename` when the site gives a release name, `notWebReady: true`, and `proxyHeaders` for a file played through `/play`.
 
-The description's lines are the site's own title (the release name, else the site's title, else the reference title with the year), then `language · size`, then `HOSTER · plugin`.
+The description's lines are the site's own title (the release name, else the site's title, else the reference title with the year), then `language · audio layout · bitrate · size` (each optional part omitted when unknown; audio layout such as `5.1` comes from the plugin's `audio_layout`), then `HOSTER · plugin`.
 A series title gets ` SxxEyy` unless it is a release name, and the site's own title shows a wrong match that the reference title would hide.
 The measurement sets the quality, whatever the release name says: a release name's resolution token (`2160p`, `1080p`, `1080i`, `720p`, `576p`, `480p`, `360p`, `4K`) that contradicts the stream's ranked quality shows the name column's label instead ("Movie.2024.German.DL.1080p.WEB-GRP" measured at 720p shows as "Movie.2024.German.DL.720p.WEB-GRP"; `_with_quality()` in `application/stremio/stream_builder.py`).
 A token that agrees stays as the site wrote it (`1080i`, `2160p`), a name without one gets none, and a ranked quality outside the resolution classes (unknown, TS, CAM) or a guessed one changes nothing; `filename` keeps the site's release name unchanged.
