@@ -328,6 +328,7 @@ Hoster names are resolver names (`HosterResolverRegistry.canonical_hoster`):
 - A placeholder label such as `unknown` falls through to the URL.
 
 A stream's language comes from its release name (guessit), else from the plugin's label for the link (`parse_language()`), else from the plugin's default language.
+A link that names no language (`unknown`, or none) takes the language another link to the same URL names (`_share_link_languages()` in `stream_converter.py`): the same hoster URL is the same file, so a release name or label of one copy describes the other. Only a language every named copy agrees on is shared (a dub and a sub of one URL count as one language); conflicting languages leave it unnamed, and a named language is never replaced.
 In a release name, German audio wins over any subtitle language ("German.DL.EngSub" is `de`), German subtitles win over a foreign audio ("English.German.Subbed" is `de-sub`), and otherwise the subtitle's language comes before the audio's ("English.EngSub" is `en-sub`).
 `parse_language()` reads English and German words: "German Sub", "Ger-Sub" and "Japanisch mit deutschen Untertiteln" are `de-sub`, "Englisch" is `en`, and "Original", "Originalversion" and "OV" are `ov` (the original audio, whichever language it is), which ranks with the score of an unknown language unless the scores name it.
 An unrecognised label falls back to the plugin's default language.

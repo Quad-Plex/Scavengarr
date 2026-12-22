@@ -6,6 +6,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 Stremio: an answer waits by default at most 2 s past its answer budget for running resolutions, German titles are also searched in their second spelling, and dead alternatives no longer hold probe slots. Sources: the new plugins `oha` and `scnlog_stream`, the new `multiup` and the rewritten `gofile` resolver, and a mirror pool for VOE. Fixes: MegaKino refreshes its token cookie, and a host that a preferred `GET` cannot connect to counts as unreachable. Dependencies: 20 minor and patch updates and python-dateutil 4.0.0.
 
+### Fixed: Unnamed Link Languages Shared from the Same URL
+
+- A stream link whose source names no language (`Sprache unbekannt`, or no language at all) now takes the language another link to the same URL names, when every named copy agrees: the same hoster URL is the same file, so one site's `GERMAN.DL` release name or German label describes another site's untagged server too. A dubbed label names the shared language before a subtitle one; conflicting languages keep the unnamed copy unnamed, and a named language is never replaced.
+- Tests: `test_stream_converter.py`.
+
 ### Changed: Bounded Stream Answers and Cheaper Probing
 
 - The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.

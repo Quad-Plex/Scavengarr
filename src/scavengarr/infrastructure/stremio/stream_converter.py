@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from urllib.parse import urlparse
 
-from scavengarr.domain.entities.stremio import RankedStream
+from scavengarr.domain.entities.stremio import RankedStream, StreamLanguage
 from scavengarr.domain.plugins.base import SearchResult, link_url
 from scavengarr.infrastructure.stremio.episode_filter import parse_episode_from_label
 from scavengarr.infrastructure.stremio.release_parser import (
+    UNKNOWN_LANGUAGE_CODE,
     parse_language,
     parse_quality,
 )
@@ -186,6 +188,42 @@ def _convert_single_result(
     return streams
 
 
+def _share_link_languages(streams: list[RankedStream]) -> list[RankedStream]:
+    """Fill a link's unnamed language from another link to the same URL.
+
+    The same hoster URL is the same file, whatever site listed it: a
+    release name or a site label that names its language describes every
+    copy (kinoking's untagged server and filmpalast's ``GERMAN.DL`` release
+    pointed at one URL). Only a language every named copy agrees on is
+    shared - a dub and a sub of one URL count as one language, conflicting
+    languages keep the unnamed copy unnamed - and a named language is never
+    replaced. A dubbed label names the shared language before a subtitle
+    one.
+    """
+    languages: dict[str, set[str]] = {}
+    labels: dict[str, StreamLanguage] = {}
+    for stream in streams:
+        language = stream.language
+        if language is None or language.code == UNKNOWN_LANGUAGE_CODE:
+            continue
+        languages.setdefault(stream.url, set()).add(language.code.split("-")[0])
+        current = labels.get(stream.url)
+        if current is None or (language.is_dubbed and not current.is_dubbed):
+            labels[stream.url] = language
+    if not languages:
+        return streams
+
+    shared: list[RankedStream] = []
+    for stream in streams:
+        unnamed = stream.language is None or (
+            stream.language.code == UNKNOWN_LANGUAGE_CODE
+        )
+        if unnamed and len(languages.get(stream.url, ())) == 1:
+            stream = replace(stream, language=labels[stream.url])
+        shared.append(stream)
+    return shared
+
+
 def convert_search_results(
     results: list[SearchResult],
     plugin_languages: dict[str, str] | None = None,
@@ -207,6 +245,7 @@ def convert_search_results(
     - Each link dict may have: url, quality, language, hoster, size.
     - If no download_links, create a single RankedStream from download_link.
     - Entries without a valid URL are skipped.
+    - Links to the same URL share one agreed language (``_share_link_languages``).
     """
     langs = plugin_languages or {}
     streams: list[RankedStream] = []
@@ -219,4 +258,4 @@ def convert_search_results(
                 canonical_hoster=canonical_hoster,
             )
         )
-    return streams
+    return _share_link_languages(streams)

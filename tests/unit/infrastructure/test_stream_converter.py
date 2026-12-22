@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from scavengarr.domain.entities.stremio import (
+    RankedStream,
     StreamLanguage,
     StreamQuality,
 )
@@ -15,6 +16,7 @@ from scavengarr.infrastructure.stremio.release_parser import ParsedQuality
 from scavengarr.infrastructure.stremio.stream_converter import (
     _extract_hoster,
     _normalize_hoster_name,
+    _share_link_languages,
     convert_search_results,
 )
 
@@ -583,3 +585,75 @@ class TestAudioLayout:
         )
         streams = convert_search_results([result])
         assert streams[0].audio is None
+
+
+_GERMAN = StreamLanguage(code="de", label="German Dub", is_dubbed=True)
+_GERMAN_SUB = StreamLanguage(code="de-sub", label="German Sub", is_dubbed=False)
+_ENGLISH = StreamLanguage(code="en", label="English Dub", is_dubbed=True)
+_UNKNOWN_LANGUAGE = StreamLanguage(
+    code="unknown", label="Sprache unbekannt", is_dubbed=False
+)
+
+
+def _ranked(
+    url: str = "https://strmup.to/abc", language: StreamLanguage | None = None
+) -> RankedStream:
+    return RankedStream(url=url, hoster="strmup", language=language)
+
+
+class TestShareLinkLanguages:
+    """One URL is one file: its named language fills the unnamed copies."""
+
+    def test_unnamed_links_take_the_named_language_of_their_url(self) -> None:
+        streams = [
+            _ranked(language=_GERMAN),
+            _ranked(language=_UNKNOWN_LANGUAGE),
+            _ranked(),
+        ]
+        shared = _share_link_languages(streams)
+        assert [s.language for s in shared] == [_GERMAN, _GERMAN, _GERMAN]
+
+    def test_named_language_is_never_replaced(self) -> None:
+        streams = [_ranked(language=_GERMAN), _ranked(language=_ENGLISH)]
+        shared = _share_link_languages(streams)
+        assert [s.language for s in shared] == [_GERMAN, _ENGLISH]
+
+    def test_conflicting_languages_keep_the_unnamed_copy_unnamed(self) -> None:
+        streams = [
+            _ranked(language=_GERMAN),
+            _ranked(language=_ENGLISH),
+            _ranked(language=_UNKNOWN_LANGUAGE),
+        ]
+        shared = _share_link_languages(streams)
+        assert shared[2].language == _UNKNOWN_LANGUAGE
+
+    def test_dub_names_the_shared_language_before_a_sub(self) -> None:
+        streams = [
+            _ranked(language=_GERMAN_SUB),
+            _ranked(language=_GERMAN),
+            _ranked(language=_UNKNOWN_LANGUAGE),
+        ]
+        shared = _share_link_languages(streams)
+        assert shared[2].language == _GERMAN
+
+    def test_another_url_is_untouched(self) -> None:
+        streams = [
+            _ranked("https://strmup.to/abc", _GERMAN),
+            _ranked("https://strmup.to/xyz", _UNKNOWN_LANGUAGE),
+        ]
+        shared = _share_link_languages(streams)
+        assert shared[1].language == _UNKNOWN_LANGUAGE
+
+    def test_conversion_shares_languages_between_links(self, _mock_parsers) -> None:
+        _, mock_language = _mock_parsers
+        mock_language.side_effect = lambda *, link_language, **_: (
+            _GERMAN if link_language == "German Dub" else _UNKNOWN_LANGUAGE
+        )
+        result = _make_result(
+            download_links=[
+                {"url": "https://strmup.to/abc", "language": "German Dub"},
+                {"url": "https://strmup.to/abc", "language": "unknown"},
+            ]
+        )
+        streams = convert_search_results([result])
+        assert [s.language for s in streams] == [_GERMAN, _GERMAN]
