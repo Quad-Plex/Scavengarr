@@ -200,15 +200,17 @@ class SearchProgress:
                 missing=self.missing,
             )
         entry = self._base
+        # Group once: scanning all results per finished plugin was O(plugins
+        # x results) on every write of a long search.
+        by_plugin: dict[str, list[SearchResult]] = {}
+        for result in self.results:
+            by_plugin.setdefault(asked_plugin(result), []).append(result)
         for name in sorted(self._finished):
-            entry = merge(entry, name, self._results_of(name))
+            entry = merge(entry, name, by_plugin.get(name, []))
         missing: tuple[str, ...] = ()
         if not (self._completes and self.done):
             missing = tuple(sorted({*entry.missing, *self.missing}))
         return replace(entry, stored_at=self.started, missing=missing)
-
-    def _results_of(self, plugin: str) -> list[SearchResult]:
-        return [r for r in self.results if asked_plugin(r) == plugin]
 
     async def write(self) -> None:
         """Store the entry through the search's store when it changed since

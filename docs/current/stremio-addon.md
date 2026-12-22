@@ -107,6 +107,7 @@ Title and year come from the suggest entry with the requested id; an answer with
 Plugins declare their `languages` (default `["de"]`), and the use case groups the plugins by identical language lists.
 It looks up the titles of every language a stream plugin searches in, in parallel, and searches each group with its languages' queries (`application/stremio/queries.py`).
 A group's queries are the full title and, for a title with a colon, the base title before it, plus each language's `search_titles` cleaned as one query (no colon-base fallback for those).
+A German-language group also gets one combined umlaut transliteration (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept) and, for a title with `&`, its `und` spelling: German sites index either spelling.
 Every title info carries the request's series titles in all those languages (`series_titles`), so a partial match is judged alike in every group and the locating plugins get the same titles whichever plugins a request selects.
 
 The use case reads the request's Cinemeta meta once (`SeriesMetaPort`, `CinemetaClient` in `infrastructure/stremio/cinemeta.py`, cached for 7 days).
@@ -180,6 +181,7 @@ The background searches follow these rules (`title_search.py`):
 
 The answer budget decides when a request stops waiting for its search, and the plugin timeout decides when a plugin is cut.
 A mirror group's standby is the exception: it is the extra run for this answer, so it gets the time left of the answer budget once its slot is acquired, and is not started when that has passed, the wait for the slot included.
+Resolutions still running at the budget get `stremio.post_budget_grace_seconds` more; the ones the grace cuts resolve again in the background, for the next request.
 The diagram shows a search with one plugin that holds its slot at once and one that waits for a slot.
 The rules behind it (the slots, the plugin timeout, the breaker and the late results) are in [the Stremio search timing](architecture.md#the-stremio-search-timing).
 
@@ -274,7 +276,7 @@ The search runner counts the dropped results per plugin in the plugins' long-ter
 Resolution starts while the plugins still search (`HosterResolution` in `application/stremio/resolution.py`).
 A result's dead alternatives, which link validation rejected, are left out: when a result carries a non-empty `validated_links`, the stream converter keeps only those links from its `download_links`.
 Each batch of results is ranked with the ones before, and among the top `stremio.max_probe_count` streams each hoster's best link resolves through `HosterResolverRegistry.resolve`, at most `stremio.probe_concurrency` at once.
-Before the window, `stremio.max_links_per_hoster` (2 in production) keeps each hoster and language's best links, so a site that lists dozens of links for the same hosters cannot fill it; a link whose stream already resolved is exempt and stays.
+Before the window, `stremio.max_links_per_hoster` (2 in production) keeps each hoster, language and source's best links, with an aggregate cap of twice that per hoster and language across sources, so a site that lists dozens of links for the same hosters cannot fill it and one hoster cannot fill it through many sources; a link whose stream already resolved is exempt and stays.
 The streams of one hoster and language resolve in rank order: the next one only after the better one failed, and none while one runs or after one resolved.
 A better-ranked link that arrives later resolves too, and each URL resolves once.
 A link that better ones push out of the top `stremio.max_probe_count` is cancelled unless its stream already resolved, and its slot frees.

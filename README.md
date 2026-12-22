@@ -287,7 +287,7 @@ Want a site that is missing? Plugins are single Python files — see [Contributi
 <details>
 <summary><b>Streams take long to appear</b></summary>
 
-An answer goes out once `stremio.resolve_target_count` streams (5) resolve, or when the search and every resolution are done, at the latest after `stream_deadline_seconds` (60 s by default). For faster answers with fewer streams, lower `resolve_target_count` (e.g. 3) or `stream_deadline_seconds`; for more streams per answer, raise `resolve_target_count`.
+An answer goes out once `stremio.resolve_target_count` streams (5) resolve, or when the search and every resolution are done, at the latest after `stream_deadline_seconds` (60 s by default). After the answer budget it waits at most `stremio.post_budget_grace_seconds` (2 s) for resolutions still running. For faster answers with fewer streams, lower `resolve_target_count` (e.g. 3) or `stream_deadline_seconds`; for more streams per answer, raise `resolve_target_count`.
 
 </details>
 

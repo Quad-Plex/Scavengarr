@@ -40,6 +40,10 @@ _UNREACHABLE_HOST_MAX_TTL = 900
 # request. Nothing was checked, so none of them is cached.
 _RATE_LIMITED_HOST_TTL = 60
 _TOO_MANY_REQUESTS = 429
+# A host that refuses HEAD but answers GET: its later links go straight to
+# GET for this long instead of wasting a HEAD each time.
+_PREFER_GET_TTL = 300
+_HEAD_REFUSED = frozenset({403, 405})
 # Parallel validations per host, so one dead hoster with hundreds of links
 # cannot open hundreds of connections before it is known to be unreachable;
 # 8 lets a large batch's repeated links to one hoster run in parallel, while
@@ -128,10 +132,32 @@ class HttpLinkValidator:
         self._unreachable_until: dict[str, float] = {}
         self._unreachable_ttl: dict[str, int] = {}
         self._rate_limited_until: dict[str, float] = {}
+        self._prefer_get_until: dict[str, float] = {}
         self._host_semaphores: defaultdict[str, asyncio.Semaphore] = defaultdict(
             lambda: asyncio.Semaphore(_MAX_CONCURRENT_PER_HOST)
         )
         self._validations = 0
+
+    async def _answer_status(self, url: str, host: str) -> int | None:
+        """HEAD, or GET when HEAD is refused or known unreliable, keeping
+        the per-host prefer-GET hint."""
+        prefer_get = _mark_holds(self._prefer_get_until, host)
+        status = None if prefer_get else await self._try_head(url)
+        head_refused = status in _HEAD_REFUSED
+        if _settles(status):
+            self._prefer_get_until.pop(host, None)
+            return status
+        status = await self._try_get(url)
+        if head_refused and status is not None and status < 400:
+            # HEAD is refused but GET works: skip HEAD for this host's other
+            # links for a while.
+            self._prefer_get_until[host] = time.monotonic() + _PREFER_GET_TTL
+            log.debug("link_host_prefers_get", host=host, url=url)
+        elif prefer_get and (status is None or status >= 400):
+            # GET did not work either: let the next link try HEAD again
+            # instead of sticking to a dead hint for 5 minutes.
+            self._prefer_get_until.pop(host, None)
+        return status
 
     async def validate(self, url: str) -> bool:
         """Validate single URL (HEAD first, GET fallback).
@@ -160,7 +186,7 @@ class HttpLinkValidator:
                 log.debug("link_host_rate_limited_skipped", url=url, host=host)
                 return True
             try:
-                status = await self._try_head(url)
+                status = await self._answer_status(url, host)
             except _Unreachable:
                 prev = self._unreachable_ttl.get(host)
                 ttl = (
@@ -175,8 +201,6 @@ class HttpLinkValidator:
                 return False
             # The host answered: a later connection failure starts short again
             self._unreachable_ttl.pop(host, None)
-            if not _settles(status):
-                status = await self._try_get(url)
             if status == _TOO_MANY_REQUESTS:
                 self._rate_limited_until[host] = (
                     time.monotonic() + _RATE_LIMITED_HOST_TTL
@@ -198,7 +222,11 @@ class HttpLinkValidator:
         now = time.monotonic()
         for url in [u for u, entry in self._cache.items() if entry.expires_at <= now]:
             del self._cache[url]
-        for marks in (self._unreachable_until, self._rate_limited_until):
+        for marks in (
+            self._unreachable_until,
+            self._rate_limited_until,
+            self._prefer_get_until,
+        ):
             for host in [h for h, t in marks.items() if t <= now]:
                 del marks[host]
 

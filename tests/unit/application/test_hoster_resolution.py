@@ -109,6 +109,25 @@ class TestRankOrder:
         assert resolver.calls == [_VOE.url, _VOE_2.url]
         assert list(_urls(resolution)) == [_VOE_2.url]
 
+    async def test_an_unchanged_update_starts_nothing(self) -> None:
+        """A wake from a finished resolution rebuilds the same window: it
+        must not regroup or restart anything."""
+        resolution, _ = _resolution(_Resolver())
+        starts = 0
+        original = resolution._start_due  # noqa: SLF001
+
+        def counting() -> None:
+            nonlocal starts
+            starts += 1
+            original()
+
+        resolution._start_due = counting  # type: ignore[method-assign]
+        resolution.update([_VOE, _VOE_2])
+        await _settle(resolution)
+        before = starts
+        resolution.update([_VOE, _VOE_2])
+        assert starts == before
+
     async def test_a_failing_resolver_counts_as_dead(self) -> None:
         async def _resolve(url: str, hoster: str) -> ResolvedStream | None:
             if url == _VOE.url:

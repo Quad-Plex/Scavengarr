@@ -447,6 +447,56 @@ class TestCapLinksPerHoster:
             "https://voe.sx/e/c",
         ]
 
+    def test_each_source_gets_its_own_links_in_the_window(self) -> None:
+        """One site's flood of a hoster must not crowd out another site's
+        links of the same hoster (every Scnlog release enters as multiup)."""
+        streams = [
+            RankedStream(
+                url="https://multiup.io/1",
+                hoster="multiup",
+                source_plugin="scnlog_stream",
+                rank_score=100,
+            ),
+            RankedStream(
+                url="https://multiup.io/2",
+                hoster="multiup",
+                source_plugin="scnlog_stream",
+                rank_score=99,
+            ),
+            RankedStream(
+                url="https://multiup.io/3",
+                hoster="multiup",
+                source_plugin="scnlog_stream",
+                rank_score=98,
+            ),
+            RankedStream(
+                url="https://multiup.io/4",
+                hoster="multiup",
+                source_plugin="other",
+                rank_score=97,
+            ),
+        ]
+        result = cap_links_per_hoster(streams, 2)
+        assert [s.url for s in result] == [
+            "https://multiup.io/1",
+            "https://multiup.io/2",
+            "https://multiup.io/4",
+        ]
+
+    def test_a_hoster_stays_bounded_across_sources(self) -> None:
+        links = [(source, index) for source in ("a", "b", "c") for index in range(3)]
+        streams = [
+            RankedStream(
+                url=f"https://voe.sx/e/{source}{index}",
+                hoster="voe",
+                source_plugin=source,
+                rank_score=100 - position,
+            )
+            for position, (source, index) in enumerate(links)
+        ]
+        result = cap_links_per_hoster(streams, 2)
+        assert len([s for s in result if s.hoster == "voe"]) == 4
+
     def test_zero_keeps_every_link(self) -> None:
         streams = [
             RankedStream(url=f"https://voe.sx/e/{i}", hoster="voe") for i in range(5)

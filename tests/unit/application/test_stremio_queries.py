@@ -108,6 +108,28 @@ class TestBuildSearchQueries:
         assert queries[0] == "Star Wars Episode IV A New Hope"
         assert queries[1] == "Star Wars"
 
+    def test_german_spelling_variants(self) -> None:
+        assert build_search_queries("Mädchen", spelling_variants=True) == [
+            "Madchen",
+            "Maedchen",
+        ]
+        assert build_search_queries("Der & Die", spelling_variants=True) == [
+            "Der Die",
+            "Der und Die",
+        ]
+        # The ampersand form is not generated from "und": the cleaner strips
+        # "&" and would only drop a word.
+        assert build_search_queries("Tod und Teufel", spelling_variants=True) == [
+            "Tod und Teufel"
+        ]
+        # One combined, case-preserving variant for several umlauts.
+        assert build_search_queries("Käse, Öl und Übermut", spelling_variants=True) == [
+            "Kase Ol und Ubermut",
+            "Kaese Oel und Uebermut",
+        ]
+        # Off by default.
+        assert build_search_queries("Mädchen") == ["Madchen"]
+
 
 # ---------------------------------------------------------------------------
 # build_multi_lang_reference
@@ -219,6 +241,24 @@ class TestBuildLangGroupQueries:
         queries = build_lang_group_queries(self._GODFATHER, ["de", "en"])
 
         assert queries == ["Der Pate", "The Godfather"]
+
+    def test_german_spelling_variants_only_for_german(self) -> None:
+        infos = {"de": TitleMatchInfo(title="Mädchen", year=2020)}
+        assert build_lang_group_queries(infos, ["de"]) == [
+            "Madchen",
+            "Maedchen",
+        ]
+        english = {"en": TitleMatchInfo(title="Girl", year=2020)}
+        assert build_lang_group_queries(english, ["en"]) == ["Girl"]
+        mixed = {
+            "de": TitleMatchInfo(title="Mädchen", year=2020),
+            "en": TitleMatchInfo(title="Fast & Furious", year=2001),
+        }
+        assert build_lang_group_queries(mixed, ["de", "en"]) == [
+            "Madchen",
+            "Maedchen",
+            "Fast Furious",
+        ]
 
     def test_base_title_of_a_colon_title_stays(self) -> None:
         infos = {"de": TitleMatchInfo(title="Avengers: Endgame", year=2019)}

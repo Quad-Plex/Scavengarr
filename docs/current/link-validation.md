@@ -69,6 +69,7 @@ The valid links become the CrawlJob's links ([Torznab and CrawlJobs](torznab-and
 A status of 400 or more other than 429, a read timeout or another error falls back to a `GET` that is streamed: only the status is read and the body, possibly the whole file, never is.
 Both follow redirects with the validator's timeout, and a status below 400 counts as valid.
 A 429 counts as valid too: the host answered and asks for fewer requests ([Rate-limited hosts](#rate-limited-hosts)).
+A host that refuses `HEAD` but answers the `GET` fallback is remembered for five minutes, so its next links go straight to `GET`; a `GET` that then fails clears the hint and the next link tries `HEAD` again.
 
 | Hoster | HEAD | GET | Outcome |
 |---|---|---|---|

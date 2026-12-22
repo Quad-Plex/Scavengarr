@@ -4,6 +4,16 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Changed: Bounded Stream Answers and Cheaper Probing
+
+- The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.
+- A German language group also searches one combined umlaut transliteration (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept) and, for a title with `&`, its `und` spelling. German sites index either spelling; only the German group gets them, and at most two extra queries are added.
+- The probe window caps links per hoster, language and source, with an aggregate cap of twice `stremio.max_links_per_hoster` per hoster and language across sources: one site can no longer crowd out another site's links of the same hoster, and one hoster cannot fill the window through many sources.
+- A host that refuses `HEAD` but answers the `GET` fallback is remembered for five minutes: its later links skip `HEAD`. A failing `GET` clears the hint.
+- `SearchProgress` groups its results by plugin once per cache write instead of rescanning all results per finished plugin.
+- The Stremio stream response carries a `Server-Timing` header with the answer's duration (also on empty answers), exposed to browser clients with `X-Cache` and `X-Search-Complete`.
+- Tests: `test_stremio_queries.py`, `test_resolve_flow.py`, `test_hoster_resolution.py`, `test_stremio_stream_builder.py`, `test_link_validator.py`, `test_stremio_router.py`, `test_config_doc.py`.
+
 ### Fixed: 800p Quality Badges Rank as 720p
 
 - `_BADGE_TO_QUALITY` maps the non-standard `800p` badge (Oha.to lists DoodStream links with it) to the 720p tier instead of leaving the link's quality unknown until playback measurement; `quality_from_resolution()` already classifies 1280x800 video as 720p.

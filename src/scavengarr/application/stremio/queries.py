@@ -33,13 +33,48 @@ def build_search_query(title: str) -> str:
     return " ".join(cleaned.split())
 
 
-def build_search_queries(title: str) -> list[str]:
+def _german_transliteration(title: str) -> str:
+    """*title* with every umlaut spelled out, case kept (Über -> Ueber)."""
+    mapping = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
+    return re.sub(
+        r"[äöüßÄÖÜẞ]",
+        lambda match: (
+            mapping[match.group(0).lower()].capitalize()
+            if match.group(0).isupper()
+            else mapping[match.group(0).lower()]
+        ),
+        str(title or ""),
+    )
+
+
+def _spelling_variants(title: str) -> list[str]:
+    """At most two search spellings of *title* a German site may index.
+
+    One combined transliteration (all umlauts at once, case preserved: a site
+    indexing ``Kaese Oel Uebermut`` needs the combined form, not three
+    single-umlaut variants) and, when the title uses ``&``, the ``und`` form.
+    The reverse ``und`` -> ``&`` is not generated: the query cleaner strips
+    ``&``, so it would only drop a word.
+    """
+    variants: list[str] = []
+    text = str(title or "")
+    transliterated = _german_transliteration(text)
+    if transliterated != text:
+        variants.append(transliterated)
+    if "&" in text:
+        variants.append(text.replace("&", " und "))
+    return variants[:2]
+
+
+def build_search_queries(title: str, *, spelling_variants: bool = False) -> list[str]:
     """Build search query variants from a title.
 
     Returns a deduplicated list of queries in priority order:
 
     1. Full title (e.g. ``"Dune Part One"``)
-    2. Base title before the first colon, if any (e.g. ``"Dune"``)
+    2. Alternate German spellings of the full title (umlauts, ``&``/``und``)
+       when *spelling_variants* is set
+    3. Base title before the first colon, if any (e.g. ``"Dune"``)
 
     Many German streaming sites list subtitled movies without the
     subtitle (``"Dune"`` instead of ``"Dune: Part One"``), so
@@ -49,11 +84,17 @@ def build_search_queries(title: str) -> list[str]:
     full_query = build_search_query(title)
     queries = [full_query]
 
+    if spelling_variants:
+        for variant in _spelling_variants(title):
+            cleaned = build_search_query(variant)
+            if cleaned and cleaned not in queries:
+                queries.append(cleaned)
+
     if ":" in title:
         base = title.split(":", maxsplit=1)[0].strip()
         if base:
             base_query = build_search_query(base)
-            if base_query and base_query != full_query:
+            if base_query and base_query not in queries:
                 queries.append(base_query)
 
     return queries
@@ -142,7 +183,8 @@ def build_lang_group_queries(
         info = title_infos.get(lang)
         if not info:
             continue
-        for q in build_search_queries(info.title):
+        german = str(lang).lower().startswith("de")
+        for q in build_search_queries(info.title, spelling_variants=german):
             if q not in queries:
                 queries.append(q)
         for search_title in info.search_titles:

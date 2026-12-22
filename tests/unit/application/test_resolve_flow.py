@@ -683,6 +683,111 @@ class TestLateResults:
         ]
 
 
+class TestResolutionsCutAtTheGrace:
+    """The grace cancels the resolutions that still run; those of a search
+    that is done resolve again in the background."""
+
+    _FAST = "https://voe.sx/e/fast"
+    _CUT = "https://dood.to/e/cut"
+    _LATE = "https://streamtape.com/v/late"
+    _CONFIG = {"plugin_timeout_seconds": 1.0, "post_budget_grace_seconds": 0.3}
+
+    @staticmethod
+    def _hand_overs(uc: StremioStreamUseCase) -> MagicMock:
+        """Count the hand-overs to the background, which still run."""
+        flow = uc._resolve_flow
+        spy = MagicMock(wraps=flow.resolve_in_background)
+        flow.resolve_in_background = spy
+        return spy
+
+    async def test_a_cut_resolution_reaches_the_cache_without_a_second_request(
+        self,
+    ) -> None:
+        resolver_may_end = asyncio.Event()
+        resolutions = Resolutions(alive=(self._FAST,), gate=resolver_may_end)
+        site = fake_site([hit(self._FAST), hit(self._CUT)])
+        uc = answering_use_case(
+            {"a": site}, memory_cache(), resolutions, **self._CONFIG
+        )
+
+        streams = await uc.execute(make_request(), base_url="http://localhost:8080")
+
+        assert [video(uc, s) for s in streams] == ["https://cdn.example/fast.mp4"]
+        assert resolutions.cancelled.is_set()
+        assert self._CUT not in resolutions.store
+        resolver_may_end.set()
+        await eventually(lambda: self._CUT in resolutions.store)
+        assert site.isolated_search.await_count == 1
+        await uc.aclose()
+
+    async def test_cut_resolutions_are_handed_over_once(self) -> None:
+        resolver_may_end = asyncio.Event()
+        resolutions = Resolutions(gate=resolver_may_end)
+        site = fake_site([hit(self._FAST), hit(self._CUT)])
+        uc = answering_use_case(
+            {"a": site}, memory_cache(), resolutions, **self._CONFIG
+        )
+        hand_overs = self._hand_overs(uc)
+
+        await uc.execute(make_request(), base_url="http://localhost:8080")
+
+        assert hand_overs.call_count == 1
+        resolver_may_end.set()
+        await eventually(lambda: {self._FAST, self._CUT} <= resolutions.store.keys())
+        assert hand_overs.call_count == 1
+        await uc.aclose()
+
+    async def test_resolutions_that_end_in_the_grace_are_not_handed_over(
+        self,
+    ) -> None:
+        resolutions = Resolutions(delay=1.2)
+        uc = answering_use_case(
+            {"a": fake_site([hit(self._FAST)])},
+            memory_cache(),
+            resolutions,
+            plugin_timeout_seconds=1.0,
+            post_budget_grace_seconds=3.0,
+        )
+        hand_overs = self._hand_overs(uc)
+
+        started = time.monotonic()
+        streams = await uc.execute(make_request(), base_url="http://localhost:8080")
+
+        assert time.monotonic() - started > 1.0
+        assert [video(uc, s) for s in streams] == ["https://cdn.example/fast.mp4"]
+        hand_overs.assert_not_called()
+        await uc.aclose()
+
+    async def test_a_search_running_past_the_grace_hands_over_at_the_budget_only(
+        self,
+    ) -> None:
+        site_may_answer = asyncio.Event()
+        resolver_may_end = asyncio.Event()
+        resolutions = Resolutions(gate=resolver_may_end)
+        sites = {
+            "first": fake_site([hit(self._CUT)]),
+            "second": fake_site([hit(self._LATE)], gate=site_may_answer),
+        }
+        uc = answering_use_case(
+            sites,
+            memory_cache(),
+            resolutions,
+            plugin_timeout_seconds=10.0,
+            answer_budget_seconds=1.0,
+            post_budget_grace_seconds=0.3,
+        )
+        hand_overs = self._hand_overs(uc)
+
+        await uc.execute(make_request(), base_url="http://localhost:8080")
+
+        assert hand_overs.call_count == 1
+        site_may_answer.set()
+        resolver_may_end.set()
+        await eventually(lambda: {self._CUT, self._LATE} <= resolutions.store.keys())
+        assert hand_overs.call_count == 1
+        await uc.aclose()
+
+
 class TestAnswerPolicy:
     """The answer goes out at 5 streams, when the search and every
     resolution are done, at the latest at the deadline; it no longer waits
@@ -800,6 +905,7 @@ class TestAnswerPolicy:
             Resolutions(),
             plugin_timeout_seconds=_BUDGET,
             stream_deadline_seconds=2 * _BUDGET,
+            post_budget_grace_seconds=0,
             pool=ConcurrencyPool(httpx_slots=1, pw_slots=1),
         )
 
@@ -810,6 +916,37 @@ class TestAnswerPolicy:
         assert _FIRST_DELAY <= time.monotonic() - started < _FIRST_DELAY + _SECOND_DELAY
         assert [video(uc, s) for s in streams] == ["https://cdn.example/first.mp4"]
         await eventually(lambda: len(cached_links(cache)) == 2)
+
+    async def test_a_short_grace_waits_for_a_resolution_due_after_the_budget(
+        self,
+    ) -> None:
+        """The budget stops new results, but a resolution that started just
+        before it may still deliver the stream the user asked for."""
+
+        async def _resolve(url: str, hoster: str = "") -> ResolvedStream:
+            if "slow" in url:
+                await asyncio.sleep(5)
+            return resolved(url)
+
+        uc = resolving_use_case(
+            [dict(_SLOW), dict(_FAST)],
+            _resolve,
+            config=make_config(
+                plugin_timeout_seconds=1.0,
+                answer_budget_seconds=1.0,
+                post_budget_grace_seconds=0.3,
+                stream_deadline_seconds=10.0,
+            ),
+        )
+
+        started = time.monotonic()
+        result = await uc.execute(make_request(), base_url="http://localhost:8080")
+        elapsed = time.monotonic() - started
+
+        # Without the grace cap this waits for the 5 s resolution.
+        assert [video(uc, s) for s in result] == ["https://cdn.example/fast.mp4"]
+        assert elapsed >= 1.0
+        assert elapsed < 3
 
     async def test_a_retry_past_the_budget_answers_at_once(self) -> None:
         cache = memory_cache()

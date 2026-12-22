@@ -327,6 +327,18 @@ class StremioConfig(BaseModel):
             "plugin timeout; a value above it counts as the plugin timeout."
         ),
     )
+    post_budget_grace_seconds: float = Field(
+        default=2.0,
+        ge=0,
+        description=(
+            "After the answer budget, how long an answer still waits for "
+            "resolutions already running before it goes out with what is "
+            "resolved. Resolutions still running at the end of the grace are "
+            "cancelled and resolve again in the background, for the next "
+            "request; 0 answers at the budget, and the answer can otherwise "
+            "wait until stream_deadline_seconds."
+        ),
+    )
     plugin_health_interval_seconds: float = Field(
         default=1800.0,
         ge=0,
@@ -467,10 +479,11 @@ class StremioConfig(BaseModel):
         default=2,
         ge=0,
         description=(
-            "Max links per hoster and language in the probe window. A site "
-            "that lists dozens of links for the same hosters would otherwise "
-            "fill max_probe_count with them and push out another site's link "
-            "(a 1080p stream without a quality label ranks below a flood of "
+            "Max links per hoster, language and source in the probe window, "
+            "with an aggregate cap of twice this across sources. A site that "
+            "lists dozens of links for the same hosters would otherwise fill "
+            "max_probe_count with them and push out another site's link (a "
+            "1080p stream without a quality label ranks below a flood of "
             "720p guesses). 0 keeps every link."
         ),
     )
