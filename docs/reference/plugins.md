@@ -13,7 +13,7 @@ Every plugin is a Python file in [`plugins/`](../../plugins) and can be added to
 *Mirrors* counts the extra domains tried when the primary one is unreachable.
 How the plugins work: [Plugins](../current/plugins.md).
 
-44 plugins: 21 with streams (used by the Stremio addon), 23 with direct downloads.
+45 plugins: 22 with streams (used by the Stremio addon), 23 with direct downloads.
 
 | Plugin | Website | Mirrors | Content | Engine | Languages |
 |---|---|---|---|---|---|
