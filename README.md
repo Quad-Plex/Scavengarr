@@ -74,7 +74,7 @@ flowchart LR
 1. **Title lookup.** A Stremio request carries an IMDb, TMDB or Kitsu id (an anime catalog's Kitsu id is translated to its IMDb id first). Scavengarr looks up the title and year in every language its plugins search in (TMDB, or IMDb/Wikidata without a TMDB key), and for an episode its title, air date and number, so the plugins that read a site's season pages find the episode the way the site numbers it.
 2. **Plugin search.** All matching plugins search in parallel. Each plugin runs its own multi-stage scrape (search page → detail pages → links); the answer goes out at its budget with what is known, a plugin still searching then finishes in the background for the next request, and sites that keep failing are skipped for a while by a circuit breaker.
 3. **Filtering and validation.** Results are matched against the title (sequels and spin-offs are filtered out), narrowed to the requested episode, and their links are checked in parallel.
-4. **Stremio: resolution.** Hoster embed links are turned into direct video URLs by 63 hoster resolvers. Every resolved URL gets a playback check (does it actually return video?). One working stream per hoster and language is returned, ranked by language, quality and hoster.
+4. **Stremio: resolution.** Hoster embed links are turned into direct video URLs by 64 hoster resolvers. Every resolved URL gets a playback check (does it actually return video?). One working stream per hoster and language is returned, ranked by language, quality and hoster.
 5. **Torznab: packaging.** For the Arr apps, results become Torznab XML with validated links; links behind a captcha, a download quota or a slow link-out are resolved only when you grab the release.
 
 ---
@@ -104,8 +104,8 @@ flowchart LR
 
 ### Sources and hosters
 
-- 43 plugins for streaming, direct-download and anime sites, mostly German-language — see the [plugin list](docs/reference/plugins.md)
-- 63 hoster resolvers (streaming hosters, direct-download hosters, XFS-based hosters)
+- 45 plugins for streaming, direct-download and anime sites, mostly German-language — see the [plugin list](docs/reference/plugins.md)
+- 64 hoster resolvers (streaming hosters, direct-download hosters, XFS-based hosters)
 - The public broadcasters' mediatheken (German, Austrian and Swiss): films, documentaries and series episodes from the broadcasters' own files, without a hoster
 - Two engines: `httpx` for static pages and APIs, a real browser (Patchright/Playwright) for sites that need JavaScript
 - Mirror fallback: plugins try alternative domains when the primary one is down, and follow a site's own published list of its addresses
@@ -264,7 +264,7 @@ Every setting can also come from the environment: a section's key as `SCAVENGARR
 
 ## Supported sources
 
-Scavengarr ships 43 plugins: streaming sites (used by the Stremio addon), direct-download sites (served via Torznab), anime sites and the public broadcasters' mediatheken, most of them German-language. Six of them use the browser engine, the rest plain HTTP.
+Scavengarr ships 45 plugins: streaming sites (used by the Stremio addon), direct-download sites (served via Torznab), anime sites and the public broadcasters' mediatheken, most of them German-language. Six of them use the browser engine, the rest plain HTTP.
 
 The complete, generated list with domains, content type, engine and languages is in **[docs/reference/plugins.md](docs/reference/plugins.md)**. Sites change often. In Stremio searches, a plugin that keeps failing is skipped by the circuit breaker, and a site that does not answer by the health check, until it is back; Torznab requests still reach it.
 
@@ -287,7 +287,7 @@ Want a site that is missing? Plugins are single Python files — see [Contributi
 <details>
 <summary><b>Streams take long to appear</b></summary>
 
-An answer goes out once `stremio.resolve_target_count` streams (5) resolve, or when the search and every resolution are done, at the latest after `stream_deadline_seconds` (60 s by default). For faster answers with fewer streams, lower `resolve_target_count` (e.g. 3) or `stream_deadline_seconds`; for more streams per answer, raise `resolve_target_count`.
+An answer goes out once `stremio.resolve_target_count` streams (5) resolve, or when the search and every resolution are done, at the latest after `stream_deadline_seconds` (60 s by default). After the answer budget it waits at most `stremio.post_budget_grace_seconds` (2 s) for resolutions still running. For faster answers with fewer streams, lower `resolve_target_count` (e.g. 3) or `stream_deadline_seconds`; for more streams per answer, raise `resolve_target_count`.
 
 </details>
 
@@ -315,7 +315,7 @@ Sites move, go down or change their layout. In Stremio searches, the circuit bre
 <details>
 <summary><b>My whole network gets slow or connections fail while Scavengarr searches</b></summary>
 
-Some home routers treat many new connections to different hosts in a short time like a port scan and block the machine for a minute or two. Scavengarr already limits this (at most 4 link checks per host, one link per hoster at a time during resolution). If it still happens, set `stremio.auto_tune_all` and `stremio.max_concurrent_plugins_auto` to `false` (auto-tuning overwrites the limits at startup), then lower `stremio.max_concurrent_plugins` and `stremio.probe_concurrency`, or run Scavengarr behind a router without that protection.
+Some home routers treat many new connections to different hosts in a short time like a port scan and block the machine for a minute or two. Scavengarr already limits this (at most 8 link checks per host, one link per hoster at a time during resolution). If it still happens, set `stremio.auto_tune_all` and `stremio.max_concurrent_plugins_auto` to `false` (auto-tuning overwrites the limits at startup), then lower `stremio.max_concurrent_plugins` and `stremio.probe_concurrency`, or run Scavengarr behind a router without that protection.
 
 </details>
 

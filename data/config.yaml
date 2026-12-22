@@ -157,6 +157,16 @@ stremio:
   max_plugins_scored: 5
   exploration_probability: 0.15
 
+# -- VOE mirror pool ---------------------------------------------------
+# voe.sx refuses some exits with DDoS-Guard 403; the resolver retries the
+# official Cloudflare mirror frontends, learns the current canonical domain
+# and persists the pool (`voe:mirrors:v1` in the app cache). These knobs
+# bound the self-healing.
+voe:
+  failure_cooldown_seconds: 3600 # blocked/404-only mirror out of the pool for this long
+  discovery_window: 12 # candidates a background discovery probes
+  embed_deadline_seconds: 5.0 # embed+mirror fetch budget before extraction/verification
+
 # -- Telemetry --------------------------------------------------------
 # telemetry:
 #   tracing_endpoint: "http://tempo:4318" # OTLP/HTTP; the core's stages as OpenTelemetry spans (compose profile tracing); off when unset

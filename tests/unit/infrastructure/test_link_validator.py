@@ -126,6 +126,28 @@ class TestValidate:
         validator = HttpLinkValidator(client)
         assert await validator.validate("https://veev.to/dl/1") is True
 
+    async def test_head_refused_host_prefers_get_next_time(self) -> None:
+        """After HEAD is refused but GET works, the host's next link skips
+        HEAD instead of paying for it again."""
+        client = _mock_client(status_code=403, get_status_code=200)
+        validator = HttpLinkValidator(client)
+        assert await validator.validate("https://veev.to/dl/1") is True
+        client.head.reset_mock()
+        assert await validator.validate("https://veev.to/dl/2") is True
+        client.head.assert_not_called()
+
+    async def test_a_failed_get_clears_the_prefer_get_hint(self) -> None:
+        """A hint that stops paying off must not stick for its whole TTL."""
+        client = _mock_client(status_code=403, get_status_code=200)
+        validator = HttpLinkValidator(client)
+        assert await validator.validate("https://veev.to/dl/1") is True
+        client.stream = _get_stream(500)
+        assert await validator.validate("https://veev.to/dl/2") is False
+        client.head.reset_mock()
+        client.stream = _get_stream(200)
+        assert await validator.validate("https://veev.to/dl/3") is True
+        client.head.assert_awaited_once()
+
     async def test_head_403_get_403_is_invalid(self) -> None:
         """Both HEAD and GET fail — genuinely dead link."""
         client = _mock_client(status_code=403, get_status_code=403)
@@ -307,6 +329,53 @@ class TestUnreachableHosts:
         assert await validator.validate("http://dead-host.example/c") is False
 
         assert client.head.await_count == 1
+
+    @pytest.mark.parametrize(
+        "failure", [httpx.ConnectError("refused"), httpx.ConnectTimeout("timeout")]
+    )
+    async def test_failed_preferred_get_marks_the_host(
+        self, failure: Exception
+    ) -> None:
+        """A host whose links skip HEAD goes down: the GET is the first
+        request then, and its connection failure counts as HEAD's does."""
+        host = "veev.example"
+        client = _mock_client(status_code=403, get_status_code=200)
+        validator = HttpLinkValidator(client)
+        assert await validator.validate(f"https://{host}/1") is True
+        assert host in validator._prefer_get_until
+        client.head.reset_mock()
+        client.stream = _get_stream(side_effect=failure)
+
+        assert await validator.validate(f"https://{host}/2") is False
+        assert await validator.validate(f"https://{host}/3") is False
+
+        assert client.stream.call_count == 1
+        client.head.assert_not_called()
+        assert host in validator._unreachable_until
+        assert host not in validator._prefer_get_until
+
+    async def test_failed_get_after_head_marks_nothing(self) -> None:
+        """HEAD was answered: the host is there, whatever the GET meets."""
+        client = _mock_client(
+            status_code=403, get_side_effect=httpx.ConnectError("refused")
+        )
+        validator = HttpLinkValidator(client)
+
+        assert await validator.validate("https://veev.example/1") is False
+        assert await validator.validate("https://veev.example/2") is False
+
+        assert client.head.await_count == 2
+        assert not validator._unreachable_until
+
+    async def test_read_timeout_of_a_preferred_get_marks_nothing(self) -> None:
+        client = _mock_client(status_code=403, get_status_code=200)
+        validator = HttpLinkValidator(client)
+        assert await validator.validate("https://veev.example/1") is True
+        client.stream = _get_stream(side_effect=httpx.ReadTimeout("slow"))
+
+        assert await validator.validate("https://veev.example/2") is False
+
+        assert not validator._unreachable_until
 
     async def test_other_hosts_unaffected(self) -> None:
         client = _mock_client(status_code=200)

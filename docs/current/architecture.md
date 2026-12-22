@@ -326,7 +326,8 @@ From these it builds the episode reference that the plugins which locate episode
 `TitleSearch` answers from the cache entry for the title, joins the search running for it, or starts one; the source is `cache`, `stale`, `joined` or `search`.
 A request that joins a search after its answer budget does not wait for it and answers as `cache`.
 `ResolveFlow` resolves each hoster's best link while the results arrive.
-The answer is due when `stremio.resolve_target_count` hosters have a video, or when the search is done or past its answer budget and no resolution runs, at the latest at `stremio.stream_deadline_seconds` after the request's start.
+The answer is due when `stremio.resolve_target_count` hosters have a video, or when the search is done or past its answer budget and no resolution runs; after the budget it waits at most `stremio.post_budget_grace_seconds` for resolutions already running, at the latest at `stremio.stream_deadline_seconds` after the request's start.
+Resolutions cut at the end of that grace resolve again in the background, for the next request.
 A search from the cache answers at once with the outcomes the resolver has cached, when one of them is a video, and resolves its other links in the background.
 The answer's streams go out as `/play` or proxy links, their stream links saved in the cache backend.
 Results that arrive after the answer budget stay out of the answer: they reach the cache entry and resolve in the background for the next request.

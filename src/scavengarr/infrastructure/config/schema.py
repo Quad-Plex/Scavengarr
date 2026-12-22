@@ -255,6 +255,19 @@ class StremioConfig(BaseModel):
         description="Multiplier for quality value in ranking score.",
     )
 
+    audio_layout_bonus: int = Field(
+        default=20,
+        ge=0,
+        le=1000,
+        description=(
+            "Ranking bonus for a stream with a surround audio layout "
+            "(5.1/6.1/7.1, from RankedStream.audio). It is reserved from the "
+            "bitrate tie-break margin so it raises 5.1 above otherwise equal "
+            "stereo streams without outranking language or video quality; 0 "
+            "disables the bonus."
+        ),
+    )
+
     hoster_scores: dict[str, int] = Field(
         default={
             "supervideo": 5,
@@ -325,6 +338,18 @@ class StremioConfig(BaseModel):
             "results known so far; plugins still running are not cut, their "
             "results reach the search cache for the next request. Unset: the "
             "plugin timeout; a value above it counts as the plugin timeout."
+        ),
+    )
+    post_budget_grace_seconds: float = Field(
+        default=2.0,
+        ge=0,
+        description=(
+            "After the answer budget, how long an answer still waits for "
+            "resolutions already running before it goes out with what is "
+            "resolved. Resolutions still running at the end of the grace are "
+            "cancelled and resolve again in the background, for the next "
+            "request; 0 answers at the budget, and the answer can otherwise "
+            "wait until stream_deadline_seconds."
         ),
     )
     plugin_health_interval_seconds: float = Field(
@@ -467,10 +492,11 @@ class StremioConfig(BaseModel):
         default=2,
         ge=0,
         description=(
-            "Max links per hoster and language in the probe window. A site "
-            "that lists dozens of links for the same hosters would otherwise "
-            "fill max_probe_count with them and push out another site's link "
-            "(a 1080p stream without a quality label ranks below a flood of "
+            "Max links per hoster, language and source in the probe window, "
+            "with an aggregate cap of twice this across sources. A site that "
+            "lists dozens of links for the same hosters would otherwise fill "
+            "max_probe_count with them and push out another site's link (a "
+            "1080p stream without a quality label ranks below a flood of "
             "720p guesses). 0 keeps every link."
         ),
     )
@@ -505,6 +531,42 @@ class StremioConfig(BaseModel):
     exploration_probability: float = Field(
         default=0.15,
         description="Chance to include a random mid-score plugin.",
+    )
+
+
+class VoeConfig(BaseModel):
+    """VOE mirror-pool tuning (YAML section: voe.*).
+
+    The resolver keeps a closed-world pool of official mirrors. These are the
+    operational knobs; the timeouts and batch sizes stay in the resolver.
+    """
+
+    failure_cooldown_seconds: float = Field(
+        default=3600.0,
+        ge=60.0,
+        le=86_400.0,
+        description=(
+            "How long a mirror that answered blocked (403/5xx, timeout) or "
+            "that 404ed every id stays out of the active pool, in seconds."
+        ),
+    )
+    discovery_window: int = Field(
+        default=12,
+        ge=1,
+        le=50,
+        description=(
+            "How many mirror candidates a background discovery probes when "
+            "the known mirrors fail."
+        ),
+    )
+    embed_deadline_seconds: float = Field(
+        default=5.0,
+        ge=1.0,
+        le=9.0,
+        description=(
+            "Soft deadline for fetching the embed and its mirrors, in "
+            "seconds, before extraction and playback verification."
+        ),
     )
 
 
@@ -706,6 +768,9 @@ class AppConfig(BaseModel):
 
     # Stremio addon configuration (YAML section: stremio.*)
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+
+    # VOE mirror-pool tuning (YAML section: voe.*)
+    voe: VoeConfig = Field(default_factory=VoeConfig)
 
     # Cache (disk-only placeholder) (YAML section: cache.*)
     cache: CacheConfig = Field(default_factory=CacheConfig)

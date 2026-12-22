@@ -8,6 +8,7 @@ reference-title construction from TMDB title info.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import replace
 
 from unidecode import unidecode as _unidecode
@@ -33,6 +34,36 @@ def build_search_query(title: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _german_transliteration(title: str) -> str:
+    """*title* with every umlaut spelled out, case kept (Über -> Ueber)."""
+    mapping = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
+    return re.sub(
+        r"[äöüßÄÖÜẞ]",
+        lambda match: (
+            mapping[match.group(0).lower()].capitalize()
+            if match.group(0).isupper()
+            else mapping[match.group(0).lower()]
+        ),
+        title,
+    )
+
+
+def _spelling_variants(title: str) -> list[str]:
+    """The queries of *title* in the spelling a German site may index
+    instead: the full title's and, before a colon, the base title's.
+
+    One spelling with every umlaut written out and ``&`` as ``und`` (a site
+    indexing ``Kaese und Oel`` needs the combined form), empty when the title
+    has neither. The reverse ``und`` -> ``&`` is not generated: the query
+    cleaner strips ``&``, so it would only drop a word.
+    """
+    text = unicodedata.normalize("NFC", title)
+    spelled = _german_transliteration(text).replace("&", " und ")
+    if spelled == text or not build_search_query(title):
+        return []
+    return build_search_queries(spelled)
+
+
 def build_search_queries(title: str) -> list[str]:
     """Build search query variants from a title.
 
@@ -53,7 +84,7 @@ def build_search_queries(title: str) -> list[str]:
         base = title.split(":", maxsplit=1)[0].strip()
         if base:
             base_query = build_search_query(base)
-            if base_query and base_query != full_query:
+            if base_query and base_query not in queries:
                 queries.append(base_query)
 
     return queries
@@ -124,8 +155,10 @@ def first_available_title(
 def build_lang_group_queries(
     title_infos: dict[str, TitleMatchInfo | None],
     languages: list[str],
-) -> list[str]:
-    """Search queries of a language group: the titles of its languages.
+) -> tuple[list[str], list[str]]:
+    """Search queries of a language group: the titles of its languages, and
+    apart from them the fallback queries for a plugin that finds nothing
+    with those (a German title's other spelling, ``_spelling_variants``).
 
     Original titles (``alt_titles``) otherwise only serve the title
     matching: as queries they cost 23% of the search requests and added
@@ -138,10 +171,13 @@ def build_lang_group_queries(
     for the localized title; a shorter original name would be too wide.
     """
     queries: list[str] = []
+    variants: list[str] = []
     for lang in languages:
         info = title_infos.get(lang)
         if not info:
             continue
+        if lang.lower().startswith("de"):
+            variants.extend(_spelling_variants(info.title))
         for q in build_search_queries(info.title):
             if q not in queries:
                 queries.append(q)
@@ -149,4 +185,4 @@ def build_lang_group_queries(
             q = build_search_query(search_title)
             if q and q not in queries:
                 queries.append(q)
-    return queries
+    return queries, [q for q in dict.fromkeys(variants) if q not in queries]

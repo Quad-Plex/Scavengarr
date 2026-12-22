@@ -2,6 +2,81 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
+## v0.6.4 - 2026-12-22
+
+Stremio: an answer waits by default at most 2 s past its answer budget for running resolutions, German titles are also searched in their second spelling, and dead alternatives no longer hold probe slots. Sources: the new plugins `oha` and `scnlog_stream`, the new `multiup` and the rewritten `gofile` resolver, and a mirror pool for VOE. Fixes: MegaKino refreshes its token cookie, and a host that a preferred `GET` cannot connect to counts as unreachable. Dependencies: 20 minor and patch updates and python-dateutil 4.0.0.
+
+### Changed: Bounded Stream Answers and Cheaper Probing
+
+- The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.
+- A German language group also searches a title's second spelling, all umlauts written out (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept; decomposed umlauts too) and `&` as `und`, for the full title and the base title before the colon: at most two fallback queries per title. German sites index either spelling. A plugin gets them only after all its usual queries finished without a result (its mirror standby's results and those the episode filter dropped count), independently of the other plugins; `stremio_search_start` logs them as `fallback_queries`.
+- The probe window caps links per hoster, language and source, with an aggregate cap of twice `stremio.max_links_per_hoster` per hoster and language across sources: one site alone cannot take all slots of a hoster, and one hoster cannot fill the window through many sources. The aggregate cap goes by rank: two higher-ranked sources can fill it, and a third source's links for that hoster are then left out.
+- A host that refuses `HEAD` but answers the `GET` fallback is remembered for five minutes: its later links skip `HEAD`. A failing `GET` clears the hint.
+- `SearchProgress` groups its results by plugin once per cache write instead of rescanning all results per finished plugin.
+- The Stremio stream response carries a `Server-Timing` header with the answer's duration (also on empty answers), exposed to browser clients with `X-Cache` and `X-Search-Complete`.
+- Tests: `test_stremio_queries.py`, `test_plugin_search_runner.py`, `test_title_search.py`, `test_resolve_flow.py`, `test_hoster_resolution.py`, `test_stremio_stream_builder.py`, `test_link_validator.py`, `test_stremio_router.py`, `test_config_doc.py`.
+
+### Fixed: Connection Failure of a Preferred GET
+
+- A host whose links skip `HEAD` counts as unreachable when the `GET` cannot connect (`ConnectError`, `ConnectTimeout`), as it does after a `HEAD`: its other links are skipped for the back-off time and the hint is cleared. Before, the link was cached as invalid like a dead link and the host's next link tried to connect again. A `GET` after an answered `HEAD` still marks nothing.
+- Tests: `test_link_validator.py`.
+
+### Fixed: "und" for an Ampersand in the Title Match
+
+- A reference title with `&` also counts with `und` in its place, so a result without a year that a German site lists as "Title A und Title B" matches "Title A & Title B"; `und` counted as an added word before.
+- Tests: `test_title_matcher.py`.
+
+### Fixed: 800p Quality Badges Rank as 720p
+
+- `_BADGE_TO_QUALITY` maps the non-standard `800p` badge (Oha.to lists DoodStream links with it) to the 720p tier instead of leaving the link's quality unknown until playback measurement; `quality_from_resolution()` already classifies 1280x800 video as 720p.
+- Tests: `test_release_parser.py` (`800p` and `HD-800p` badges).
+
+### Fixed: Health Probes Retry a HEAD 404 with a Ranged GET
+
+- `HealthProber` falls back to the ranged `GET` (`Range: bytes=0-0`) on a `HEAD` 404 as well as 405 and 501, so a site whose nginx serves `GET /` but answers `HEAD /` with 404 (oha.to) counts as reachable; challenge detection reads the GET body on that path. A 404 from both methods still scores unreachable.
+- Tests: `test_health_prober.py` (HEAD 404 falls back to GET, GET 404 stays unhealthy, a GET-body challenge after HEAD 404) and `test_plugin_health.py`.
+
+### Added: VOE Mirror Pool
+
+- `voe.sx` is behind DDoS-Guard and answers many VPN/datacenter exits with `403`, while its rotating official Cloudflare mirrors serve the same video IDs. `VoeResolver` retries those mirrors, learns the current canonical domain, and persists a closed-world, host-validated pool in `voe:mirrors:v1` with an explicit 30-day TTL; the three seed mirrors are reserved.
+- A blocked primary with no reachable mirror raises `ResolutionUnavailable`, which the registry catches by name and does not dead-cache; a link is dead only when no candidate was blocked and a reachable mirror said `404`/`410`. Blocked mirrors cool down after two failures, 404-only mirrors after three.
+- When the known mirrors fail, two candidates from `_voe_domains.py` are probed in the request and twelve in a background task stopped by `cleanup()`.
+- The resolver keeps `cdn_precheck` for the registry's playback check, so mirror-resolved streams are verified the same way as direct ones.
+- Config: `voe.failure_cooldown_seconds`, `voe.discovery_window`, `voe.embed_deadline_seconds`; the generated configuration reference and `data/config.yaml` carry them.
+- Tests: `test_voe_resolver.py`, `test_voe_config.py`, the resolver wiring test and the registry no-dead-cache test.
+
+### Added: Oha.to Stream Source
+
+- New `oha` plugin (`plugins/oha.py`) reads Oha.to's mHub addon protocol v2 JSON API by IMDb or TMDB id for films (`/vod/source/video/<id>.json`) and series episodes (`/vod/source/series/<id>:<season>:<episode>.json`), tries the `oha.to`, `oha.cx` and `oha.online` mirrors, and answers title-only requests (Torznab and the live smoke) through IMDb Suggest. It keeps German and English audio hoster links with their quality badges, drops other audio languages, labels series links `<season>x<episode> <hoster>` for the Stremio episode filter, and probes mirrors with `GET /`, accepting a status below 400. The generated `docs/reference/plugins.md`, README/AGENTS/CONTRIBUTING counts and the live smoke entry follow the 44th plugin.
+- Tests: `test_oha_plugin.py` covers IMDb/TMDB ids, title-only Suggest fallback, de/en filtering, hoster labels, dedupe, malformed answers, failure modes and domain verification; `test_real_pages.py` reads captured film and series API answers.
+
+### Fixed: MegaKino Refreshes Its yg_token Cookie
+
+- MegaKino's `yg_token` cookie lives 15 minutes, but `MegakinoPlugin` cached its `_token_acquired` flag for the process lifetime, so detail pages answered the tiny JS challenge again after about 15 minutes and searches came back empty until a restart. The plugin now tracks a ten-minute monotonic deadline, refreshes a challenge with one retry of the detail page (serialized under a lock so concurrent detail challenges share one refresh), and clears the token on `cleanup()`. A failed token fetch ends the search without scraping details.
+- Tests: `test_megakino_plugin.py` (token TTL and expiry, challenge refresh and single retry, failed refresh, concurrent challenge, cleanup, search skipping without token).
+
+### Added: Scnlog German Streams via MultiUp and GoFile
+
+- New stream plugin `scnlog_stream` (`plugins/scnlog_stream.py`) subclasses the Scnlog download plugin and searches its `movies/` and `foreign/german/` sections. Series requests query `Title SxxEyy` (with a base-title fallback), movie requests query `Title German` and `Title Deutsch`; candidates are interleaved across paths, validated in batches and returned when they have a playable non-archive MultiUp link. Release NFOs are checked for a German 5.1/6-channel track (including MediaInfo blocks and numbered multi-track layouts); 5.1 releases get `audio_layout=5.1`, while releases without it stay in the list. Multipart `.rar`/`.rNN`/`.00N` archives are skipped.
+- `scnlog_stream` loads detail pages only for rows that pass the episode filter and `relevant_hits()`, at most 20 per search (`_MAX_DETAIL_ROWS`), and reads an NFO only for a release it returns. Parallel searches share one request limit for detail pages and NFOs.
+- New `multiup` resolver reads a MultiUp mirror page and delegates its GoFile mirror to the rewritten `gofile` resolver, which obtains a guest token, fetches the content entry, validates it is a video file, and returns the direct CDN URL with `address_bound=True` and server-side guest headers. Both resolvers raise `ResolutionUnavailable` for transient/rate-limit/challenge/malformed-shape failures instead of caching links dead; soft 200 "file not found" mirror pages retry the alternate path and generic pages are treated as unavailable.
+- Stream rows carry `audio_layout` through `stream_converter` as `RankedStream.audio` and show it in the Stremio description (e.g. `German · 5.1 · 1.5 GB`), without colliding with existing plugins' `audio` metadata. `StreamSorter` adds `stremio.audio_layout_bonus` (default 20) for surround layouts, reserved from the tie-break margin so 5.1 audio ranks above otherwise equal stereo streams without outranking language or video quality; the bonus is configurable in the `stremio` section. `stremio_links.after_refusal` also treats HTTP 401 as a reason to refresh a stream link.
+- Tests: `test_scnlog_stream_plugin.py`, `test_multiup_resolver.py`, `test_gofile_resolver.py`, `test_stream_converter.py`, `test_stremio_stream_builder.py`, `test_stream_sorter.py`, `test_stremio_links.py` and `test_plugin_categories.py`; generated plugin/resolver docs and counts updated (45 plugins, 64 resolvers). Scnlog posts with only MirrorAce/Nitroflare/DDownload links remain unsupported because MirrorAce leads to a Google reCAPTCHA image challenge and the others are premium-only; movies and episodes with only such links are therefore skipped.
+
+### Changed: Faster Hoster Resolution and Link Validation
+
+- Resolvers with their own CDN HEAD check (`VOE`, Streamtape, UPN Share/RPM Share, Mediathek and the XFS video hosters) skip it when `stremio.verify_streams` is on, since the registry's playback check already fetches and verifies the stream; `build_hoster_resolvers()` takes `resolver_cdn_precheck=False` from the composition root then, while `stremio.verify_streams: false` keeps the old checks. A stream the delegated check rejects is recorded as `dead` (cached 15 min without counting against the resolver's breaker, like the resolver's own CDN refusal); a failed check request stays `check_error`, not cached.
+- Redirect following and content-type probes in the resolver registry end within `min(http.timeout_resolve_seconds, 3 s)` (`_PROBE_TIMEOUT_S`, redirects included), so an unresponsive unknown hoster cannot hold an answer for the full resolve bound.
+- Stremio's stream converter keeps only `SearchResult.validated_links` when non-empty, so dead alternatives rejected by link validation (or left out by a pre-validated plugin) do not enter hoster resolution and hold probe slots until their timeout; a validation rejection, including a timeout or unreachable-host skip, is final for an alternative once another link keeps the result.
+- Link validation allows 8 concurrent checks per host (`_MAX_CONCURRENT_PER_HOST`, was 4); the total stays bounded by `validation_max_concurrent`.
+- Tests: `test_stream_converter.py`, `test_search_engine.py`, `test_hoster_registry.py`, `test_check_playable.py`, `test_resolver_wiring.py` and the VOE, Streamtape, XFS, UPN Share and Mediathek resolver tests. In a paired cold-request benchmark across six movies and series, the mean answer time fell from 16.9 s to 10.8 s and probe attempts from 151 to 90.
+
+### Changed: Dependency Updates
+
+- Two Dependabot groups of 7 (PR #42) and 13 (PR #45) minor and patch updates, and python-dateutil 2.9.0.post0 to 4.0.0 (PR #43).
+
+---
+
 ## v0.6.3 - 2026-12-10
 
 Browser: the Cloudflare and Turnstile solve logs carry `duration_ms`, `host` and `reason`, and a host whose last solve needed a click gets the Turnstile click at once; `hoster_resolve_failed` names its `reason`. Dependencies: 30 minor and patch updates, cryptography 51.0.0 and pyee 14.0.0.

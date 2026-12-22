@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import unicodedata
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -306,7 +307,7 @@ class TestSearchCache:
         await uc.execute(make_request())
 
         await asyncio.wait_for(cancelled.wait(), 2.0)
-        assert cached_links(cache) == ["https://voe.sx/e/fast"]
+        await eventually(lambda: cached_links(cache) == ["https://voe.sx/e/fast"])
 
     async def test_aclose_cancels_a_running_search(self) -> None:
         """The request waiting on it answers with what the search found."""
@@ -626,6 +627,35 @@ _TYBW = TitleMatchInfo(
     alt_titles=["Bleach: Thousand-Year Blood War"],
 )
 _EPISODE = make_request(imdb_id="tt0988824", content_type="series", season=1, episode=6)
+
+
+class TestGermanSpellings:
+    """A German title's other spelling (``ae`` for ``ä``, ``und`` for ``&``)
+    is a second step: only a site that found nothing is asked for it."""
+
+    @staticmethod
+    async def _queries(site: AsyncMock, title: str) -> list[str]:
+        uc = _series_use_case({"sto": site}, TitleMatchInfo(title=title, year=2008))
+        await uc.execute(make_request())
+        return [call.args[0] for call in site.isolated_search.await_args_list]
+
+    async def test_a_site_with_results_gets_the_usual_queries_only(self) -> None:
+        site = fake_site([hit("https://voe.sx/e/1", "Käse & Öl: Der Film")])
+
+        queries = await self._queries(site, "Käse & Öl: Der Film")
+
+        assert queries == ["Kase Ol Der Film", "Kase Ol"]
+
+    async def test_umlauts_and_ampersand_make_one_spelling(self) -> None:
+        queries = await self._queries(fake_site([]), "Käse & Öl")
+
+        assert queries == ["Kase Ol", "Kaese und Oel"]
+
+    async def test_a_decomposed_umlaut_counts(self) -> None:
+        title = unicodedata.normalize("NFD", "Mädchen")
+        assert title != "Mädchen"
+
+        assert await self._queries(fake_site([]), title) == ["Madchen", "Maedchen"]
 
 
 class TestShorterTitles:

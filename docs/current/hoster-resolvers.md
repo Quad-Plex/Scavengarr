@@ -24,9 +24,23 @@ A resolver answers in one of three ways:
 - A video-extracting resolver returns the direct `.mp4` or `.m3u8` URL with its playback headers.
 - A validate-only resolver checks the page and returns the link itself, which the Stremio addon drops, since it is no video (`is_direct_video_url()` in `application/stremio/stream_builder.py`).
 - A direct-download resolver checks the file and returns its canonical URL with `StreamQuality.UNKNOWN`, for the Torznab search's link validation.
-- The `mediathek` resolver checks a public broadcaster's own file (the mediathek plugin's links) with `verify_video_url()` and returns it as it is, without headers: KiKA serves its files as `application/octet-stream`, which the content-type probe would refuse, and a geo-blocked file (ORF, SRF abroad) answers 403. It claims the ARD CDN (`ard-mcdn`) by name and the broadcasters' hosts on Akamai and their own hosts by their full names, since `akamaihd.net` and `akamaized.net` serve other hosters too; a playlist of theirs goes to the content-type probe like every playlist (step 3 below).
+- The `mediathek` resolver checks a public broadcaster's own file (the mediathek plugin's links) with `verify_video_url()` when `cdn_precheck` is on and returns it as it is, without headers: KiKA serves its files as `application/octet-stream`, which the content-type probe would refuse, and a geo-blocked file (ORF, SRF abroad) answers 403. With `stremio.verify_streams` on, the registry's playback check takes over the check ([CDN checks](#cdn-checks)). It claims the ARD CDN (`ard-mcdn`) by name and the broadcasters' hosts on Akamai and their own hosts by their full names, since `akamaihd.net` and `akamaized.net` serve other hosters too; a playlist of theirs goes to the content-type probe like every playlist (step 3 below).
 
 `build_hoster_resolvers()` in `interfaces/composition.py` creates them, the individual resolvers first, then one `GenericDDLResolver` per `GenericDDLConfig` and one `XFSResolver` per `XFSConfig`.
+
+### VOE mirror pool
+
+`voe.sx` sits behind DDoS-Guard, which answers many VPN/datacenter exits with `403` even though the same link plays from a home line. VOE also publishes rotating mirror frontends on Cloudflare (`goofy-banana.com`, `juliaeachsomeone.com`, …), where the same video ID serves the same player. `VoeResolver` (`infrastructure/hoster_resolvers/voe.py`) keeps a **closed-world** pool of those hosts:
+
+- **Allowlist**: the three seed mirrors plus hosts derived from the bundled `_voe_domains.py` labels; a canonical domain from a live page enters only if it is already allowed. Every host is validated as a DNS name (no IP literals, userinfo, ports or private suffixes), and a page must match the player shape (`MKGMa`, the loader script or a quoted `hls`/`mp4` URL). A `200` challenge page is treated as blocked.
+- **Learning and persistence**: a live mirror page names its canonical domain (`base_domain`/`base`, generic `domain` only as a fallback); the resolver promotes it and stores the ordered pool in the cache under `voe:mirrors:v1` with an explicit 30-day TTL (the cache's default TTL is 1 h). The three seeds are reserved, so a full learned pool cannot evict the bootstrap.
+- **Healing**: when the known mirrors fail, the request probes two candidates from `_voe_domains.py` synchronously and starts a background window of twelve; a found host is persisted for the next request. `cleanup()` stops a running probe at shutdown.
+- **Verdicts**: a link is dead only when no candidate was blocked and a reachable mirror said `404`/`410`. A blocked primary with no reachable mirror raises `ResolutionUnavailable` (`infrastructure/hoster_resolvers/_errors.py`), which the registry catches by name and does **not** cache dead; the next request retries. Blocked mirrors cool down after two failures, a mirror that 404s every id after three.
+- **Playback check**: the resolver keeps `cdn_precheck` from the hoster-resolution path; when `stremio.verify_streams` is on, the registry's playback check verifies mirror-resolved streams like direct ones.
+
+The operational knobs are `voe.failure_cooldown_seconds`, `voe.discovery_window` and `voe.embed_deadline_seconds` ([configuration](../reference/configuration.md)); the remaining timeouts and batch sizes are `VoePoolConfig` defaults.
+
+Limit: if every seed and every bundled `.com` candidate are dead, the resolver cannot invent a frontend; voe links answer `ResolutionUnavailable` and are retried, not dead-cached. The bundled domain list is refreshed with Scavengarr.
 
 ### Dispatch
 
@@ -39,6 +53,8 @@ A resolver answers in one of three ways:
 5. Without one it follows the URL's redirects with a `HEAD` request and dispatches the final URL again.
 6. Without one still it takes the resolver of the plugin's hoster hint, which covers rotating mirror domains.
 7. Without any resolver it probes the URL's content type: a `HEAD` answer below 400 with a `video/*` type or an HLS type becomes a stream of the resolver `direct`. The HLS types (`_HLS_CONTENT_TYPES`) are `application/vnd.apple.mpegurl`, RFC 8216's `audio/mpegurl`, and the older `application/x-mpegurl` and `audio/x-mpegurl`; SRF's and funk's CDNs send `application/x-mpegURL`.
+
+Redirect following (step 5) and the content-type probe (step 7) end within `min(http.timeout_resolve_seconds, 3 s)` (`_PROBE_TIMEOUT_S`), redirects included: a domain that does not answer in that time is no stream worth holding an answer for.
 
 `extract_domain()` (`infrastructure/hoster_resolvers/_domain.py`) gives the second-level domain: `voe` for `https://www.voe.sx/e/abc`.
 A link that reaches the probe for want of a resolver logs `hoster_without_resolver` with its hoster name, never its URL, and is counted per hoster (`unresolved_hosts()`, at most 1,000 names).
@@ -93,6 +109,7 @@ A video-extracting resolver sets the headers its CDN needs in `ResolvedStream.he
 | Vinovo | `Referer` and `User-Agent` |
 | StreamUp, Vidsonic, UPN Share, RPM Share | `Origin` and `Referer` of the player host |
 | FireStream, Playmate, gxplayer, fsst | none, since their URLs are signed or public |
+| GoFile (through MultiUp) | `Authorization: Bearer <guest token>`, `Cookie: accountToken=<guest token>`, `Referer` and `User-Agent` |
 | A capture (Vixeo, and Filemoon, XFS, DoodStream and SuperVideo when they capture) | `Referer` of the captured request, else the embed URL |
 
 ### Bound CDNs
@@ -106,6 +123,7 @@ The registry offers both (`bound_headers(url)`, `resolve_for_client(url, hoster,
 
 A CDN that plays the URL only for the address that resolved it answers another address with an error: `error_wrong_ip` from DoodStream's, 403 from MixDrop's and Vinovo's, 410 from fsst's.
 Such a resolver sets `address_bound = True`, the registry stamps it on the stream where it classifies the answer, and the Stremio addon sends the file through `/api/v1/stremio/proxy/{stream_id}/file`, a byte-range pass-through, instead of `/play`.
+GoFile's CDN direct links also bind to the guest token and address: the `gofile` resolver resolves `Authorization`/`Cookie` headers with `address_bound=True`, and `multiup` inherits that stream from its GoFile mirror, so the file proxy sends the guest credentials server-side and never exposes them in client `proxyHeaders`.
 
 A CDN that resets a connection that stops reading cuts a file whenever the player pauses with a full buffer, since Stremio's streaming server does not reconnect inside a response.
 veevcdn reset 10 of 10 connections left idle for 30 to 300 s, and a new `Range` request at the offset answered 206.
@@ -116,7 +134,7 @@ VEEV is client-bound and idle-reset: its streams play through the file proxy, wh
 
 Two checks look at a resolved URL before a player gets it, both in `infrastructure/hoster_resolvers/_verify.py`.
 
-`verify_video_url()` is a resolver's own check, used by the XFS video path, VOE and Streamtape:
+`verify_video_url()` is a resolver's own check, used by the XFS video path, VOE, Streamtape, UPN Share/RPM Share and Mediathek. `build_hoster_resolvers(resolver_cdn_precheck=False)` passes `cdn_precheck=False` to those resolvers when `stremio.verify_streams` is on, the default, since `check_playable()` already verifies the same URL; with `stremio.verify_streams: false` the resolvers keep their own check.
 
 - It sends a `HEAD` request with the playback headers (8 s, redirects followed).
 - `200` or `206` with a content type other than `text/html` counts as reachable.
@@ -129,7 +147,7 @@ Two checks look at a resolved URL before a player gets it, both in `infrastructu
 
 - It sends a streamed `GET` with the playback headers, the player's browser `User-Agent` unless the resolver set one, and `Range: bytes=0-4095` (6 s, redirects followed), and reads at most the first 4 KiB.
 - A status from 400, an HTML answer (`Content-Type: text/html` or a body that starts with `<`), or an HLS stream whose body does not start with `#EXTM3U` makes the stream unplayable.
-- An unplayable stream logs `hoster_resolve_unplayable` and is cached as a dead link.
+- An unplayable stream logs `hoster_resolve_unplayable` and is cached as a dead link. For a resolver whose own CDN check was delegated (`cdn_precheck=False`), the outcome is `dead` (`hoster_resolve_unplayable` is logged too) and does not count against the resolver's circuit breaker, like the resolver's own CDN refusal; a resolver with its own check still records `unplayable` and counts against the breaker.
 - A resolved file below `stremio.min_stream_size_mb` (20 by default, `0` off) logs `hoster_resolve_too_small` and is cached as a dead link like an unplayable stream; it is not counted against the resolver's circuit breaker, since the hoster answered and the file is junk. A body that starts with `#EXTM3U` is treated as a playlist (no size), whatever the resolver guessed from the URL; the content-type probe is not checked, and neither is anything with `stremio.verify_streams` off.
 - A failed check request (a timeout, a reset) is no verdict: it logs `hoster_resolve_check_error`, and the link is neither cached nor counted.
 - A resolver without a check of its own sets `needs_playback_check = True` (SuperVideo), and the registry checks its streams with `stremio.verify_streams` off too.
@@ -186,7 +204,7 @@ Each attempt ends with one outcome, recorded on the stage `hoster_resolve` with 
 | Outcome | What happened | Cached | The breaker |
 |---|---|---|---|
 | `stream` | The resolver's stream passed the playback check. | 1 h | resets |
-| `dead` | The resolver found no stream. | 15 min | neither |
+| `dead` | The resolver found no stream, or a delegated playback check refused it. | 15 min | neither |
 | `unplayable` | The playback check refused the stream. | 15 min | counts |
 | `too_small` | A resolved file is below the stub floor. | 15 min | neither |
 | `http_error`, `error` | An HTTP error or an exception reached the registry. | 15 min | neither |
@@ -322,7 +340,7 @@ Its strategies, in order:
 `XFSResolver` (`infrastructure/hoster_resolvers/xfs.py`) handles the XFileSharingPro hosters, each an `XFSConfig` (`name`, `domains`, `file_id_re`, `offline_markers`, `is_video_hoster`, `needs_captcha`, `extra_domains`):
 
 - A file hoster's page is checked for its offline markers, as a generic DDL hoster's is.
-- A video hoster's `/e/{file_id}` page is checked for its markers and error redirects, its video URL extracted and checked with `verify_video_url()`, with the URL of the page the player came from as the CDN's `Referer`.
+- A video hoster's `/e/{file_id}` page is checked for its markers and error redirects, its video URL extracted and checked with `verify_video_url()` when `cdn_precheck` is on, with the URL of the page the player came from as the CDN's `Referer`; the registry's playback check covers it with `stremio.verify_streams`.
 - An XFS splash form (`<form id="F1" action="/dl">`) is posted (`op=embed&file_code=<id>&auto=1`) to `/dl` of the host that served the page, since a rotating mirror redirects the embed URL to another host.
 - A mirror whose `/e/` page answers 404 is asked for the link's own URL: moflix-stream.click (VidHide) serves its player under its `/embed/<id>` and `/v/<id>` links.
 - A hoster with `needs_captcha` sits behind an anti-bot script or a captcha and gives no stream.
@@ -347,7 +365,6 @@ Its strategies, in order:
 
 - SuperVideo's CDN answers a client that runs no JavaScript with a "Loading..." page whose script redirects to a tokenized URL, so its streams fail the playback check, and its breaker pauses it until a probe finds a playlist again.
 - Vidmoly's embed page is a script redirect that sends a client without JavaScript, and on networks that block ad domains even the stealth browser, to an ad tracker, so no stream is reachable then.
-- GoFile refuses guest lookups (401 `error-notPremium`), so GoFile links do not resolve (`gofile_guest_access_refused`).
 - UPN Share and RPM Share are resolved by the flow of the player's own script and of three other implementations, since no live file was at hand to check against.
 - A network error inside a resolver that catches `httpx.HTTPError` hides the link for 15 min as a dead one.
 - A request's capture between the expiry of Filemoon's pass and the keeper's capture still meets the captcha, and the keeper follows the latest pass of the kept player hosts only.

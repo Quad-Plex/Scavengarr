@@ -30,6 +30,7 @@ from scavengarr.infrastructure.hoster_resolvers import (
     extract_domain,
 )
 from scavengarr.infrastructure.hoster_resolvers import registry as registry_module
+from scavengarr.infrastructure.hoster_resolvers._errors import ResolutionUnavailable
 from scavengarr.infrastructure.hoster_resolvers.registry import (
     HosterResolverRegistry,
 )
@@ -340,6 +341,50 @@ class TestHosterResolverRegistry:
 
         assert result is None
 
+    @staticmethod
+    def _timeouts(route: respx.Route) -> list[float]:
+        return [
+            max(call.request.extensions["timeout"].values()) for call in route.calls
+        ]
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_probe_and_redirect_follow_use_the_short_probe_timeout(self) -> None:
+        """A redirect or content-type probe must not hold an answer for the
+        full resolve bound."""
+        redirect = respx.head("https://unknown.example/e/x").respond(
+            302, headers={"Location": "https://unknown.example/embed"}
+        )
+        probe = respx.head("https://unknown.example/embed").respond(
+            200, headers={"content-type": "text/html"}
+        )
+        async with httpx.AsyncClient() as client:
+            registry = HosterResolverRegistry(http_client=client, resolve_timeout=10.0)
+            assert await registry.resolve("https://unknown.example/e/x") is None
+
+        assert redirect.call_count == 2
+        assert probe.call_count == 2
+        assert self._timeouts(redirect) == [3.0, 3.0]
+        assert self._timeouts(probe) == [3.0, 3.0]
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_probe_timeout_follows_a_shorter_resolve_bound(self) -> None:
+        redirect = respx.head("https://unknown.example/e/x").respond(
+            302, headers={"Location": "https://unknown.example/embed"}
+        )
+        probe = respx.head("https://unknown.example/embed").respond(
+            200, headers={"content-type": "text/html"}
+        )
+        async with httpx.AsyncClient() as client:
+            registry = HosterResolverRegistry(http_client=client, resolve_timeout=0.5)
+            assert await registry.resolve("https://unknown.example/e/x") is None
+
+        assert redirect.call_count == 2
+        assert probe.call_count == 2
+        assert self._timeouts(redirect) == [0.5, 0.5]
+        assert self._timeouts(probe) == [0.5, 0.5]
+
     @pytest.mark.asyncio
     async def test_hoster_hint_used_when_url_extraction_fails(self) -> None:
         """When URL domain extraction returns empty, the hoster hint is used."""
@@ -648,6 +693,37 @@ class TestHosterResolverRegistry:
         assert result2 is None
         # Only one actual resolve call
         assert resolver.resolve.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_transport_error_is_not_cached_dead(self) -> None:
+        """A transport error means "no verdict", not a dead link."""
+        resolver = MagicMock()
+        resolver.name = "voe"
+        resolver.resolve = AsyncMock(side_effect=httpx.ConnectError("network down"))
+        registry = HosterResolverRegistry(resolvers=[resolver])
+
+        assert await registry.resolve("https://voe.sx/e/healing") is None
+        assert resolver.resolve.await_count == 1
+
+        # The next request retries instead of serving a dead cache entry.
+        assert await registry.resolve("https://voe.sx/e/healing") is None
+        assert resolver.resolve.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_a_resolution_unavailable_is_not_cached_dead(self) -> None:
+        """The semantic no-verdict exception is caught by name."""
+        resolver = MagicMock()
+        resolver.name = "voe"
+        resolver.resolve = AsyncMock(
+            side_effect=ResolutionUnavailable("voe mirrors unavailable")
+        )
+        registry = HosterResolverRegistry(resolvers=[resolver])
+
+        assert await registry.resolve("https://voe.sx/e/healing2") is None
+        assert resolver.resolve.await_count == 1
+
+        assert await registry.resolve("https://voe.sx/e/healing2") is None
+        assert resolver.resolve.await_count == 2
 
     async def test_cached_tells_alive_dead_and_unknown_apart(self) -> None:
         """A cached search answers from the cache without resolving."""

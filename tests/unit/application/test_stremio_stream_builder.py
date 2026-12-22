@@ -94,6 +94,25 @@ class TestFormatStream:
             "Iron.Man.2008.1080p.WEB-DL\nGerman Dub · 1.5 GB\nVOE · hdfilme"
         )
 
+    def test_description_with_audio_layout(self) -> None:
+        ranked = RankedStream(
+            url="https://multiup.io/download/x/movie.mkv",
+            hoster="multiup",
+            quality=StreamQuality.HD_1080P,
+            language=self._DE,
+            audio="5.1",
+            size="1.5 GB",
+            release_name="Movie.2026.German.DL.1080p",
+            title="Movie",
+            source_plugin="scnlog_stream",
+        )
+        result = format_stream(ranked)
+        assert result.description == (
+            "Movie.2026.German.DL.1080p\n"
+            "German Dub · 5.1 · 1.5 GB\n"
+            "MULTIUP · scnlog_stream"
+        )
+
     def test_source_title_without_release_name(self) -> None:
         # The site's own title shows a wrong match; the reference title hides it
         ranked = RankedStream(
@@ -446,6 +465,56 @@ class TestCapLinksPerHoster:
             "https://voe.sx/e/a",
             "https://voe.sx/e/c",
         ]
+
+    def test_each_source_gets_its_own_links_in_the_window(self) -> None:
+        """One site's flood of a hoster must not crowd out another site's
+        links of the same hoster (every Scnlog release enters as multiup)."""
+        streams = [
+            RankedStream(
+                url="https://multiup.io/1",
+                hoster="multiup",
+                source_plugin="scnlog_stream",
+                rank_score=100,
+            ),
+            RankedStream(
+                url="https://multiup.io/2",
+                hoster="multiup",
+                source_plugin="scnlog_stream",
+                rank_score=99,
+            ),
+            RankedStream(
+                url="https://multiup.io/3",
+                hoster="multiup",
+                source_plugin="scnlog_stream",
+                rank_score=98,
+            ),
+            RankedStream(
+                url="https://multiup.io/4",
+                hoster="multiup",
+                source_plugin="other",
+                rank_score=97,
+            ),
+        ]
+        result = cap_links_per_hoster(streams, 2)
+        assert [s.url for s in result] == [
+            "https://multiup.io/1",
+            "https://multiup.io/2",
+            "https://multiup.io/4",
+        ]
+
+    def test_a_hoster_stays_bounded_across_sources(self) -> None:
+        links = [(source, index) for source in ("a", "b", "c") for index in range(3)]
+        streams = [
+            RankedStream(
+                url=f"https://voe.sx/e/{source}{index}",
+                hoster="voe",
+                source_plugin=source,
+                rank_score=100 - position,
+            )
+            for position, (source, index) in enumerate(links)
+        ]
+        result = cap_links_per_hoster(streams, 2)
+        assert len([s for s in result if s.hoster == "voe"]) == 4
 
     def test_zero_keeps_every_link(self) -> None:
         streams = [

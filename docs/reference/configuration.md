@@ -156,6 +156,7 @@ Unprefixed `CACHE_*` variables are not read.
 |---|---|---|---|
 | `SCAVENGARR_STREMIO_ALLOW_HLS_TRANSCODING` | bool | `false` | Let Stremio's streaming server transcode HLS streams. Stremio Web has the server probe every stream, and an HLS source then goes through the server's converter, which re-encodes the video (on the production host too slow for 1080p). Off, the HLS proxy refuses the server's ffmpeg the stream's playlist, and Stremio Web plays it itself. |
 | `SCAVENGARR_STREMIO_ANSWER_BUDGET_SECONDS` | float (optional) | (unset) | The request's answer budget, counted from the request start (a stale search-cache entry's refresh: from its own start): the request stops waiting for the search then and answers with the results known so far; plugins still running are not cut, their results reach the search cache for the next request. Unset: the plugin timeout; a value above it counts as the plugin timeout. |
+| `SCAVENGARR_STREMIO_AUDIO_LAYOUT_BONUS` | int | `20` | Ranking bonus for a stream with a surround audio layout (5.1/6.1/7.1, from RankedStream.audio). It is reserved from the bitrate tie-break margin so it raises 5.1 above otherwise equal stereo streams without outranking language or video quality; 0 disables the bonus. |
 | `SCAVENGARR_STREMIO_AUTO_TUNE_ALL` | bool | `true` | Auto-tune ALL concurrency parameters (plugins, Playwright, probes, validation) based on detected container/host resources via cgroups. Supersedes max_concurrent_plugins_auto. |
 | `SCAVENGARR_STREMIO_DEFAULT_LANGUAGE_SCORE` | int | `100` | Score for unknown/undetected languages. |
 | `SCAVENGARR_STREMIO_EXPLORATION_PROBABILITY` | float | `0.15` | Chance to include a random mid-score plugin. |
@@ -165,13 +166,14 @@ Unprefixed `CACHE_*` variables are not read.
 | `SCAVENGARR_STREMIO_MAX_CONCURRENT_PLAYWRIGHT` | int | `5` | Upper bound for parallel Playwright plugin searches on the shared browser. The actual concurrency is dynamically capped at min(pw_plugin_count, this value) per request. |
 | `SCAVENGARR_STREMIO_MAX_CONCURRENT_PLUGINS` | int | `5` | Max parallel plugin searches for stream resolution. |
 | `SCAVENGARR_STREMIO_MAX_CONCURRENT_PLUGINS_AUTO` | bool | `true` | Auto-tune max_concurrent_plugins based on host CPU and memory. When enabled, overrides max_concurrent_plugins at startup. |
-| `SCAVENGARR_STREMIO_MAX_LINKS_PER_HOSTER` | int | `2` | Max links per hoster and language in the probe window. A site that lists dozens of links for the same hosters would otherwise fill max_probe_count with them and push out another site's link (a 1080p stream without a quality label ranks below a flood of 720p guesses). 0 keeps every link. |
+| `SCAVENGARR_STREMIO_MAX_LINKS_PER_HOSTER` | int | `2` | Max links per hoster, language and source in the probe window, with an aggregate cap of twice this across sources. A site that lists dozens of links for the same hosters would otherwise fill max_probe_count with them and push out another site's link (a 1080p stream without a quality label ranks below a flood of 720p guesses). 0 keeps every link. |
 | `SCAVENGARR_STREMIO_MAX_PLUGINS_SCORED` | int | `5` | Top-N plugins when scoring is active. |
 | `SCAVENGARR_STREMIO_MAX_PROBE_COUNT` | int | `50` | Max streams to resolve at stream time (top-ranked first). |
 | `SCAVENGARR_STREMIO_MAX_RESULTS_PER_PLUGIN` | int | `100` | Max results per plugin in Stremio search. Limits pagination to reduce response time. Torznab uses the plugin default (1000). |
 | `SCAVENGARR_STREMIO_MIN_STREAM_SIZE_MB` | int | `20` | A resolved file smaller than this is dropped as a stub (an ad or a placeholder, not the film): the playback check measured its size. A playlist has no size, the content-type probe is not checked, and 0 turns the floor off. |
 | `SCAVENGARR_STREMIO_PLUGIN_HEALTH_INTERVAL_SECONDS` | float | `1800.0` | How often every Stremio plugin's site is checked (HEAD on its domains); searches skip plugins whose site did not answer (twice, 30 s apart), and those are checked again 5 minutes later, then at doubling pauses up to this interval. 0 turns the check off. |
 | `SCAVENGARR_STREMIO_PLUGIN_TIMEOUT_SECONDS` | float | `30.0` | Each plugin search, from the moment the plugin holds a concurrency slot; also the request's answer budget unless answer_budget_seconds is set. A plugin past it is cut; its earlier results stay. |
+| `SCAVENGARR_STREMIO_POST_BUDGET_GRACE_SECONDS` | float | `2.0` | After the answer budget, how long an answer still waits for resolutions already running before it goes out with what is resolved. Resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request; 0 answers at the budget, and the answer can otherwise wait until stream_deadline_seconds. |
 | `SCAVENGARR_STREMIO_PREFERRED_AUDIO_LANGUAGE` | str (optional) | (unset) | Language code (e.g. "de") of the audio track an HLS master playlist with several audio renditions starts with: the proxy marks that rendition DEFAULT=YES and the others DEFAULT=NO. Unset, the playlist's own default is kept. |
 | `SCAVENGARR_STREMIO_PROBE_CONCURRENCY` | int | `10` | Max parallel hoster resolutions at stream time. |
 | `SCAVENGARR_STREMIO_PROBE_STEALTH_TIMEOUT_SECONDS` | float | `15.0` | Timeout of a resolver's stream capture in the stealth browser (Patchright), in seconds: the embed page's navigation and Cloudflare challenge. The httpx plugins' Cloudflare fallback has its own budget. |
@@ -188,6 +190,14 @@ Unprefixed `CACHE_*` variables are not read.
 | `SCAVENGARR_STREMIO_TITLE_YEAR_TOLERANCE_SERIES` | int | `3` | Allowed year difference for series (±N years). |
 | `SCAVENGARR_STREMIO_VERIFY_HLS_SEGMENT` | bool | `true` | Before a StreamUp (filmpalast) HLS stream is offered, fetch the first bytes of one segment (4 s in total, at most one segment per stream, in parallel for all candidates). A 403, 404 or 410 drops the stream; a timeout or network error keeps it. |
 | `SCAVENGARR_STREMIO_VERIFY_STREAMS` | bool | `true` | Check every resolved video URL before returning it (first bytes with the playback headers); error pages, HTML and broken HLS playlists are dropped instead of shown in Stremio. Off, only resolvers without a check of their own (SuperVideo) are checked. |
+
+### `voe`
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `SCAVENGARR_VOE_DISCOVERY_WINDOW` | int | `12` | How many mirror candidates a background discovery probes when the known mirrors fail. |
+| `SCAVENGARR_VOE_EMBED_DEADLINE_SECONDS` | float | `5.0` | Soft deadline for fetching the embed and its mirrors, in seconds, before extraction and playback verification. |
+| `SCAVENGARR_VOE_FAILURE_COOLDOWN_SECONDS` | float | `3600.0` | How long a mirror that answered blocked (403/5xx, timeout) or that 404ed every id stays out of the active pool, in seconds. |
 
 ### `scoring`
 
@@ -259,7 +269,7 @@ The facts a setting's description leaves out, one line per setting:
 
 - `plugins.overrides`: per plugin, `timeout` (httpx plugins only; a Playwright plugin ignores it and logs `plugin_timeout_override_unsupported`), `max_concurrent`, `max_results` and `enabled`; [Plugins](../current/plugins.md#discovery-and-loading) describes how the registry applies them.
 - `http.timeout_seconds`: only requests that set no timeout of their own use it (TMDB lookups, for example); httpx plugins use their `_timeout` (15 s), most hoster resolvers 15 s and link checks `validation_timeout_seconds`.
-- `http.timeout_resolve_seconds`: bounds one hoster resolution (the resolver's whole `resolve()`) and the registry's redirect and content-type requests.
+- `http.timeout_resolve_seconds`: bounds one hoster resolution (the resolver's whole `resolve()`); the registry's redirect and content-type requests end within `min(3 s, this bound)` (redirects included).
 - `http.http2`: off by default because the plugin searches used more CPU with it on the production host (h2 runs in Python) and were not faster.
 - `http.user_agent`: httpx plugins and several hoster resolvers send their own browser User-Agent; a value of your own must keep a contact URL, since Wikidata answers 403 without one.
 - `http.rate_limit_rps`: the starting rate per site; with `rate_limit_adaptive` it rises 10 % with each answer other than a 429, a 503 or a challenge, up to `rate_limit_max_rps`, and halves on a 429 or 503, never below `rate_limit_min_rps`; a timeout changes nothing, and neither does a 429 or 503 that carries a cache-hit header from the CDN (`cf-cache-status` `HIT`, `STALE` or `UPDATING`): it says nothing about the site's load now.

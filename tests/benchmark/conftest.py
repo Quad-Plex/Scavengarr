@@ -191,8 +191,11 @@ class FakeStremioConfig:
     title_year_tolerance_series: int = 0
     max_results_per_plugin: int = 100
     max_probe_count: int = 50
+    max_links_per_hoster: int = 2
     resolve_target_count: int = 5
     probe_concurrency: int = 10
+    answer_budget_seconds: float | None = None
+    post_budget_grace_seconds: float = 2.0
     scoring_enabled: bool = False
     max_plugins_scored: int = 15
     exploration_probability: float = 0.15

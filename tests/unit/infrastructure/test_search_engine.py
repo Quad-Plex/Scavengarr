@@ -174,6 +174,74 @@ class TestFilterValidLinks:
         ]
         assert filtered[0].download_link == "https://primary.com/dl"
 
+    async def test_url_key_links_are_validated_and_reach_the_stream_converter(
+        self,
+    ) -> None:
+        from scavengarr.infrastructure.stremio.stream_converter import (
+            convert_search_results,
+        )
+
+        engine = _make_engine(validate_links=True)
+        engine._link_validator.validate_batch = AsyncMock(
+            return_value={
+                "https://primary.com/dl": True,
+                "https://alt.com/dl": True,
+            },
+        )
+        results = [
+            _result(
+                download_links=[
+                    {"hoster": "Veev", "url": "https://primary.com/dl"},
+                    {"hoster": "Dood", "url": " https://alt.com/dl\n"},
+                ],
+            ),
+        ]
+
+        filtered = await engine._filter_valid_links(results)
+
+        assert len(filtered) == 1
+        assert filtered[0].validated_links == [
+            "https://primary.com/dl",
+            "https://alt.com/dl",
+        ]
+        streams = convert_search_results(filtered)
+        assert [s.url for s in streams] == [
+            "https://primary.com/dl",
+            "https://alt.com/dl",
+        ]
+
+    async def test_whitespace_primary_link_is_stripped_before_validation(
+        self,
+    ) -> None:
+        engine = _make_engine(validate_links=True)
+        engine._link_validator.validate_batch = AsyncMock(
+            return_value={
+                "https://primary.com/dl": True,
+                "https://alt.com/dl": True,
+            },
+        )
+        results = [
+            _result(
+                download_link="  https://primary.com/dl\n",
+                download_links=[{"hoster": "Dood", "link": "https://alt.com/dl"}],
+            ),
+        ]
+
+        filtered = await engine._filter_valid_links(results)
+
+        assert len(filtered) == 1
+        assert filtered[0].download_link == "https://primary.com/dl"
+        assert filtered[0].validated_links == [
+            "https://primary.com/dl",
+            "https://alt.com/dl",
+        ]
+        validated = engine._link_validator.validate_batch.await_args.args[0]
+        assert len(validated) == 2
+        assert set(validated) == {
+            "https://primary.com/dl",
+            "https://alt.com/dl",
+        }
+
     async def test_empty_results(self) -> None:
         engine = _make_engine(validate_links=True)
         filtered = await engine._filter_valid_links([])

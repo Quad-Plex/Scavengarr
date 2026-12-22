@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import unicodedata
+
+import pytest
+
 from scavengarr.application.stremio.queries import (
     build_lang_group_queries,
     build_multi_lang_reference,
@@ -213,25 +217,81 @@ class TestBuildLangGroupQueries:
     }
 
     def test_original_title_is_no_query(self) -> None:
-        assert build_lang_group_queries(self._GODFATHER, ["de"]) == ["Der Pate"]
+        assert build_lang_group_queries(self._GODFATHER, ["de"]) == (["Der Pate"], [])
 
     def test_bilingual_group_gets_both_titles(self) -> None:
         queries = build_lang_group_queries(self._GODFATHER, ["de", "en"])
 
-        assert queries == ["Der Pate", "The Godfather"]
+        assert queries == (["Der Pate", "The Godfather"], [])
+
+    def test_german_spelling_variants_only_for_german(self) -> None:
+        infos = {"de": TitleMatchInfo(title="Mädchen", year=2020)}
+        assert build_lang_group_queries(infos, ["de"]) == (["Madchen"], ["Maedchen"])
+        english = {"en": TitleMatchInfo(title="Käse & Öl", year=2020)}
+        assert build_lang_group_queries(english, ["en"]) == (["Kase Ol"], [])
+        mixed = {
+            "de": TitleMatchInfo(title="Mädchen", year=2020),
+            "en": TitleMatchInfo(title="Fast & Furious", year=2001),
+        }
+        assert build_lang_group_queries(mixed, ["de", "en"]) == (
+            ["Madchen", "Fast Furious"],
+            ["Maedchen"],
+        )
+
+    @pytest.mark.parametrize(
+        ("title", "queries", "variants"),
+        [
+            # One combined, case-preserving variant
+            ("Käse & Öl", ["Kase Ol"], ["Kaese und Oel"]),
+            (
+                "Käse, Öl und Übermut",
+                ["Kase Ol und Ubermut"],
+                ["Kaese Oel und Uebermut"],
+            ),
+            ("Der & Die", ["Der Die"], ["Der und Die"]),
+            # The base title before the colon gets it too
+            (
+                "Mädchen: Der Film",
+                ["Madchen Der Film", "Madchen"],
+                ["Maedchen Der Film", "Maedchen"],
+            ),
+            # The base title's variant is its usual query
+            ("Tina: Über uns", ["Tina Uber uns", "Tina"], ["Tina Ueber uns"]),
+            ("A & B: C: Ö", ["A B C O", "A B"], ["A und B C Oe", "A und B"]),
+            # Neither umlaut nor ampersand
+            ("Tod und Teufel: Zwei", ["Tod und Teufel Zwei", "Tod und Teufel"], []),
+            # No full query
+            ("&", [""], []),
+        ],
+    )
+    def test_german_spelling_variants(
+        self, title: str, queries: list[str], variants: list[str]
+    ) -> None:
+        infos = {"de": TitleMatchInfo(title=title)}
+        assert build_lang_group_queries(infos, ["de"]) == (queries, variants)
+
+    def test_decomposed_umlauts_get_a_variant(self) -> None:
+        title = unicodedata.normalize("NFD", "Mädchen")
+        assert title != "Mädchen"
+        infos = {"de": TitleMatchInfo(title=title)}
+        assert build_lang_group_queries(infos, ["de"]) == (["Madchen"], ["Maedchen"])
+
+    def test_a_variant_equal_to_a_search_title_is_left_out(self) -> None:
+        infos = {"de": TitleMatchInfo(title="Mädchen", search_titles=["Maedchen"])}
+        assert build_lang_group_queries(infos, ["de"]) == (["Madchen", "Maedchen"], [])
 
     def test_base_title_of_a_colon_title_stays(self) -> None:
         infos = {"de": TitleMatchInfo(title="Avengers: Endgame", year=2019)}
 
-        assert build_lang_group_queries(infos, ["de"]) == [
-            "Avengers Endgame",
-            "Avengers",
-        ]
+        assert build_lang_group_queries(infos, ["de"]) == (
+            ["Avengers Endgame", "Avengers"],
+            [],
+        )
 
     def test_language_without_title_adds_nothing(self) -> None:
         infos = {"de": None, "en": TitleMatchInfo(title="Severance", year=2022)}
 
-        assert build_lang_group_queries(infos, ["de", "en"]) == ["Severance"]
+        assert build_lang_group_queries(infos, ["de", "en"]) == (["Severance"], [])
 
     def test_search_titles_are_queries(self) -> None:
         """An anime's romaji title is searched besides the localized one."""
@@ -244,10 +304,10 @@ class TestBuildLangGroupQueries:
             )
         }
 
-        assert build_lang_group_queries(infos, ["de"]) == [
-            "JoJo's Bizarre Adventure",
-            "JoJo no Kimyou na Bouken",
-        ]
+        assert build_lang_group_queries(infos, ["de"]) == (
+            ["JoJo's Bizarre Adventure", "JoJo no Kimyou na Bouken"],
+            [],
+        )
 
     def test_search_title_equal_to_localized_not_repeated(self) -> None:
         infos = {
@@ -258,7 +318,7 @@ class TestBuildLangGroupQueries:
             ),
         }
 
-        assert build_lang_group_queries(infos, ["de"]) == ["Naruto"]
+        assert build_lang_group_queries(infos, ["de"]) == (["Naruto"], [])
 
     def test_search_title_with_colon_has_no_base_fallback(self) -> None:
         """The colon fallback belongs to the localized title query."""
@@ -266,4 +326,4 @@ class TestBuildLangGroupQueries:
             "de": TitleMatchInfo(title="Title", search_titles=["Foo: Bar"]),
         }
 
-        assert build_lang_group_queries(infos, ["de"]) == ["Title", "Foo Bar"]
+        assert build_lang_group_queries(infos, ["de"]) == (["Title", "Foo Bar"], [])

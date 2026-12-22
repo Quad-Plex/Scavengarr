@@ -113,9 +113,16 @@ def _source(text: str) -> str | None:
 class UpnsResolver:
     """Resolves a UPN Share or RPM Share player URL to its HLS master URL."""
 
-    def __init__(self, http_client: httpx.AsyncClient, hoster: Hoster = "upns") -> None:
+    def __init__(
+        self,
+        http_client: httpx.AsyncClient,
+        hoster: Hoster = "upns",
+        *,
+        cdn_precheck: bool = True,
+    ) -> None:
         self._http = http_client
         self._hoster: Hoster = hoster
+        self.cdn_precheck = cdn_precheck
 
     @property
     def name(self) -> str:
@@ -162,7 +169,9 @@ class UpnsResolver:
             return None
 
         headers = {"Origin": origin, "Referer": f"{origin}/"}
-        if not await verify_video_url(self._http, source, headers, self.name):
+        if self.cdn_precheck and not await verify_video_url(
+            self._http, source, headers, self.name
+        ):
             return None
 
         log.debug(f"{self.name}_resolved", file_id=file_id)

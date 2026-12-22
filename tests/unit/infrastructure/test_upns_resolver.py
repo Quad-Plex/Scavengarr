@@ -214,6 +214,17 @@ class TestUpnsResolver:
 
     @respx.mock
     @pytest.mark.asyncio()
+    async def test_cdn_precheck_off_skips_the_head_verification(self) -> None:
+        respx.get(_UPNS_API).respond(200, content=_answer())
+        async with httpx.AsyncClient() as client:
+            resolver = UpnsResolver(http_client=client, cdn_precheck=False)
+            stream = await resolver.resolve(_UPNS_URL)
+
+        assert stream is not None
+        assert stream.video_url == _HLS_URL
+
+    @respx.mock
+    @pytest.mark.asyncio()
     async def test_invalid_url_makes_no_request(self) -> None:
         api = respx.get(_UPNS_API).respond(200, content=_answer())
         async with httpx.AsyncClient() as client:

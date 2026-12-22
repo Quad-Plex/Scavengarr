@@ -91,9 +91,9 @@ def format_stream(
     quality, like other addons) and ``description`` beside it, one short
     line per fact, since long lines are cut off: the site's own title
     (release name, else title, else the reference title with the year;
-    titles get the episode for series), then language, bitrate and size, then
-    hoster and source site. The site's title shows a wrong match that the
-    reference title would hide.
+    titles get the episode for series), then language, audio layout, bitrate
+    and size, then hoster and source site. The site's title shows a wrong
+    match that the reference title would hide.
 
     ``behaviorHints.bingeGroup`` lets Stremio autoplay the next episode: it
     picks the first stream of the next episode with the same group, so the
@@ -107,12 +107,39 @@ def format_stream(
     )
     name = f"{_ADDON_NAME}\n{quality_label}" if quality_label else _ADDON_NAME
 
+    title = format_stream_title(
+        ranked,
+        reference_title=reference_title,
+        year=year,
+        season=season,
+        episode=episode,
+    )
+    details = _stream_details(ranked)
+    source = [part for part in (ranked.hoster.upper(), ranked.source_plugin) if part]
+    lines = [title, " · ".join(details), " · ".join(source)]
+
+    return StremioStream(
+        name=name,
+        description="\n".join(line for line in lines if line),
+        url=ranked.url,
+        behavior_hints=_stream_behavior_hints(ranked),
+    )
+
+
+def format_stream_title(
+    ranked: RankedStream,
+    *,
+    reference_title: str = "",
+    year: int | None = None,
+    season: int | None = None,
+    episode: int | None = None,
+) -> str:
+    """The stream's title line: measured release, else the site's title."""
     if ranked.release_name and ranked.quality_guessed:
-        title = ranked.release_name
-    elif ranked.release_name:
-        title = _with_quality(ranked.release_name, ranked.quality)
-    else:
-        title = ranked.title or reference_title
+        return ranked.release_name
+    if ranked.release_name:
+        return _with_quality(ranked.release_name, ranked.quality)
+    title = ranked.title or reference_title
     if title and not ranked.release_name:
         if season is not None and episode is not None:
             # Sites title the series; the stream was filtered to this episode
@@ -121,25 +148,26 @@ def format_stream(
                 title = f"{title} {code}"
         elif year and not ranked.title:
             title = f"{title} ({year})"
+    return title
+
+
+def _stream_details(ranked: RankedStream) -> list[str]:
     details = [ranked.language.label] if ranked.language else []
+    if ranked.audio:
+        details.append(ranked.audio)
     if ranked.bitrate_bps and ranked.bitrate_bps >= 100_000:
         details.append(f"{ranked.bitrate_bps / 1_000_000:.1f} Mbps")
     if ranked.size:
         details.append(ranked.size)
-    source = [part for part in (ranked.hoster.upper(), ranked.source_plugin) if part]
-    lines = [title, " · ".join(details), " · ".join(source)]
+    return details
 
+
+def _stream_behavior_hints(ranked: RankedStream) -> dict[str, Any]:
     language = ranked.language.code if ranked.language else "unknown"
     hints: dict[str, Any] = {"bingeGroup": f"scavengarr|{language}"}
     if ranked.release_name:
         hints["filename"] = ranked.release_name
-
-    return StremioStream(
-        name=name,
-        description="\n".join(line for line in lines if line),
-        url=ranked.url,
-        behavior_hints=hints,
-    )
+    return hints
 
 
 _MIB = 2**20
@@ -202,6 +230,23 @@ def hoster_key(stream: RankedStream) -> tuple[str, str] | None:
     return stream.hoster, stream.language.code if stream.language else ""
 
 
+def probe_key(stream: RankedStream) -> tuple[str, str, str] | None:
+    """Probe-window key: hoster, language and the source that listed it.
+
+    The window cap exists so one site cannot fill it with its own links.
+    Keying only on hoster also let one site's flood crowd out *another*
+    site's links of the same hoster: every Scnlog release enters as
+    ``multiup`` (and resolves to ``gofile``), so a whole German 5.1 pool
+    shared two slots. Adding the source caps each site's links on their own.
+    It guarantees no site a slot: the aggregate cap of
+    ``cap_links_per_hoster`` goes by rank.
+    """
+    key = hoster_key(stream)
+    if key is None:
+        return None
+    return (*key, stream.source_plugin or "")
+
+
 def deduplicate_by_hoster(streams: list[RankedStream]) -> list[RankedStream]:
     """Keep only the first (best-ranked) stream per hoster and language.
 
@@ -227,16 +272,21 @@ def cap_links_per_hoster(
     exempt: frozenset[str] = frozenset(),
     dead: frozenset[str] = frozenset(),
 ) -> list[RankedStream]:
-    """Keep each hoster and language's best *per_hoster* live streams, best
-    first.
+    """Keep each hoster, language and source's best *per_hoster* live
+    streams, best first.
 
     The input must already be sorted by rank (best first). A site that lists
     dozens of links for the same hosters would otherwise fill the probe
     window with its own links and push out another site's link of the same
     title: a site whose unlabelled 1080p stream ranks below a flood of
     ``HD`` (720p) guesses never resolved, so the answer showed only 720p
-    (2026-11-17, Harry Potter). The capped list stays in rank order, so the
-    probe window holds each hoster's best links and the other hosters' too.
+    (2026-11-17, Harry Potter). The key includes the source plugin
+    (``probe_key``) so one site alone cannot take all of a hoster's slots,
+    and an aggregate cap of twice *per_hoster* per hoster and language keeps
+    one hoster from filling the window through many sources. The aggregate
+    cap goes by rank: two better-ranked sources can use it up, and a third
+    one's links of that hoster are left out. The capped list stays in rank
+    order.
 
     *exempt* URLs are always kept and do not count against their hoster: a
     link whose stream already resolved (or is cached alive) must not be
@@ -248,18 +298,35 @@ def cap_links_per_hoster(
     """
     if per_hoster <= 0:
         return [s for s in streams if s.url not in dead]
-    counts: dict[tuple[str, str], int] = {}
+    counts: dict[tuple[str, str, str], int] = {}
     result: list[RankedStream] = []
     for s in streams:
         if s.url in dead:
             continue
-        key = hoster_key(s)
+        key = probe_key(s)
         if key is None or s.url in exempt:
             result.append(s)
         elif counts.get(key, 0) < per_hoster:
             counts[key] = counts.get(key, 0) + 1
             result.append(s)
-    return result
+    # The source-aware key alone would let one hoster fill the window with
+    # links from many sources (all of them one resolution group). Keep an
+    # aggregate cap across sources as well.
+    aggregate: dict[tuple[str, str], int] = {}
+    kept: list[RankedStream] = []
+    aggregate_cap = per_hoster * 2
+    for s in result:
+        if s.url in exempt:
+            kept.append(s)
+            continue
+        key = hoster_key(s)
+        if key is None:
+            kept.append(s)
+            continue
+        if aggregate.get(key, 0) < aggregate_cap:
+            aggregate[key] = aggregate.get(key, 0) + 1
+            kept.append(s)
+    return kept
 
 
 # Video file extensions that Stremio can play directly.

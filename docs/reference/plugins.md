@@ -13,7 +13,7 @@ Every plugin is a Python file in [`plugins/`](../../plugins) and can be added to
 *Mirrors* counts the extra domains tried when the primary one is unreachable.
 How the plugins work: [Plugins](../current/plugins.md).
 
-43 plugins: 20 with streams (used by the Stremio addon), 23 with direct downloads.
+45 plugins: 22 with streams (used by the Stremio addon), 23 with direct downloads.
 
 | Plugin | Website | Mirrors | Content | Engine | Languages |
 |---|---|---|---|---|---|
@@ -52,7 +52,9 @@ How the plugins work: [Plugins](../current/plugins.md).
 | `mygully` | mygully.com | 1 | Downloads | Playwright | de |
 | `nima4k` | nima4k.org | 0 | Downloads | httpx | de |
 | `nox` | nox.to | 1 | Downloads | httpx | de |
+| `oha` | oha.to | 2 | Streams | httpx | de |
 | `scnlog` | scnlog.me | 0 | Downloads | httpx | de |
+| `scnlog_stream` | scnlog.me | 0 | Streams | httpx | de, en |
 | `scnsrc` | www.scnsrc.me | 5 | Downloads | Playwright | en |
 | `serienfans` | serienfans.org | 0 | Downloads | httpx | de |
 | `serienjunkies` | serienjunkies.org | 0 | Downloads | httpx | de |

@@ -16,6 +16,7 @@ Uses **rapidfuzz** for fast, robust fuzzy matching (C++ backend).
 
 from __future__ import annotations
 
+import html
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -77,6 +78,13 @@ def _normalize(text: str) -> str:
     punctuation dropped, so "dune:" is "dune"): both judge a site's name
     alike (code review 2026-10-12, finding 11)."""
     return normalize_title(text)
+
+
+def _ampersand_spellings(title: str) -> list[str]:
+    """*title*, and with "&" also its "und" spelling: German sites list
+    "Bibi & Tina" as "Bibi und Tina", where "und" is no added word."""
+    text = html.unescape(title)
+    return [title, text.replace("&", " und ")] if "&" in text else [title]
 
 
 def _strip_year(text: str) -> str:
@@ -403,8 +411,9 @@ def score_title(
         return TitleScore(0.0, "score")
 
     norm_refs = [
-        _normalize(_strip_year(title))
+        _normalize(_strip_year(spelling))
         for title in [reference.title, *reference.alt_titles]
+        for spelling in _ampersand_spellings(title)
     ]
     year_known = reference.year is not None and result_year is not None
     # A movie's follow-up shares the title's first words; a series result's

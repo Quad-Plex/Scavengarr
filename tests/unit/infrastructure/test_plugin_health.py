@@ -88,6 +88,7 @@ class TestClassification:
     ) -> None:
         respx.head(_UP).respond(200)
         route = respx.head(_SITE)
+        respx.get(_SITE).respond(404)
         if isinstance(answer, Exception):
             route.side_effect = answer
         else:

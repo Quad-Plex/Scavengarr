@@ -334,7 +334,8 @@ class StremioStreamUseCase:
         plugin_languages = self._titles.default_languages(all_names)
         deadline = started + self._deadline_s
         # The wait for the search ends at its answer budget (a joined request
-        # shares the first request's); the resolutions run on to the deadline
+        # shares the first request's); the resolutions run on to the end of
+        # the grace after it, at the latest to the deadline
         budget_ends = progress.budget_ends
         # Scavengarr serves the streams (/play/, the HLS proxy) when it saves
         # their links and knows its own URL

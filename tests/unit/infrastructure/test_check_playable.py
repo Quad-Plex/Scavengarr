@@ -131,6 +131,12 @@ class _StubResolver:
         return ResolvedStream(_MP4)
 
 
+class _DelegatedStubResolver(_StubResolver):
+    """A resolver whose own CDN HEAD check is delegated to the registry."""
+
+    cdn_precheck = False
+
+
 class TestRegistryVerifiesPlayback:
     @respx.mock
     async def test_unplayable_result_is_dropped_and_cached(self) -> None:
@@ -179,6 +185,28 @@ class TestRegistryVerifiesPlayback:
             result = await registry.resolve("https://voe.sx/e/1")
         assert result is not None
         assert result.video_url == _MP4
+
+    @respx.mock
+    async def test_a_delegated_cdn_rejection_is_dead_not_a_breaker_failure(
+        self,
+    ) -> None:
+        """The resolver skipped its own HEAD, so a refused playback check is a
+        dead link like that HEAD's refusal was: cached, breaker untouched."""
+        route = respx.get(_MP4).respond(502)
+        breaker = PluginCircuitBreaker(failure_threshold=1)
+        async with httpx.AsyncClient() as client:
+            registry = HosterResolverRegistry(
+                resolvers=[_DelegatedStubResolver()],
+                http_client=client,
+                verify_playback=True,
+                circuit_breaker=breaker,
+            )
+            assert await registry.resolve("https://voe.sx/e/1") is None
+            assert breaker.is_closed("voe")
+            assert registry.cached("https://voe.sx/e/1") == (True, None)
+            # The breaker stayed closed, so the next link is tried too
+            assert await registry.resolve("https://voe.sx/e/2") is None
+        assert route.call_count == 2
 
     async def test_no_check_by_default(self) -> None:
         async with httpx.AsyncClient() as client:

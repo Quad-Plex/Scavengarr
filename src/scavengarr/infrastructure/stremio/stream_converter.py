@@ -108,7 +108,15 @@ def _convert_single_result(
     source_plugin = str(result.metadata.get("source_plugin", ""))
 
     if result.download_links:
-        for link in result.download_links:
+        links = result.download_links
+        # Validation keeps a result when any link is alive, and stores the
+        # alive links in validated_links; the dead alternatives must not
+        # reach the resolver (they used to hold probe slots and time out).
+        # An empty list is treated as "not validated", like the search engine.
+        if result.validated_links:
+            validated = set(result.validated_links)
+            links = [link for link in links if link_url(link) in validated]
+        for link in links:
             url = link_url(link)
             if not url:
                 continue
@@ -127,6 +135,7 @@ def _convert_single_result(
             size = link.get("size") or result.size
             label = link.get("label") or ""
             label_season, label_episode = parse_episode_from_label(label)
+            audio = link.get("audio_layout") or result.metadata.get("audio_layout")
 
             streams.append(
                 RankedStream(
@@ -142,6 +151,7 @@ def _convert_single_result(
                     link_label=label,
                     label_season=label_season,
                     label_episode=label_episode,
+                    audio=str(audio) if audio else None,
                 )
             )
     elif result.download_link:
@@ -156,6 +166,7 @@ def _convert_single_result(
             plugin_default_language=plugin_default_language,
         )
         hoster = _hoster_name(result.download_link, "", canonical_hoster)
+        audio = result.metadata.get("audio_layout")
 
         streams.append(
             RankedStream(
@@ -168,6 +179,7 @@ def _convert_single_result(
                 release_name=result.release_name,
                 title=result.title,
                 source_plugin=source_plugin,
+                audio=str(audio) if audio else None,
             )
         )
 
