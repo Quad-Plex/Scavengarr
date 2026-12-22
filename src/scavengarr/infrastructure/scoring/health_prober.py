@@ -30,8 +30,9 @@ class HealthProber:
 
     Strategy:
     1. HEAD request to the base URL origin.
-    2. On 405/501 (method not allowed), fall back to GET with
-       ``Range: bytes=0-0`` to minimise bandwidth.
+    2. On 404, 405 or 501, fall back to GET with ``Range: bytes=0-0`` to
+       minimise bandwidth (some servers answer HEAD with a 404 while GET
+       serves the page, e.g. oha.to's nginx).
     """
 
     def __init__(
@@ -58,7 +59,7 @@ class HealthProber:
             )
 
             kind: ChallengeKind | None
-            if resp.status_code in (405, 501):
+            if resp.status_code in (404, 405, 501):
                 resp = await self._http.get(
                     base_url,
                     timeout=self._timeout,

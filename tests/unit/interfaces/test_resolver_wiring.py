@@ -16,6 +16,7 @@ from scavengarr.infrastructure.hoster_resolvers.generic_ddl import (
     ALL_DDL_CONFIGS,
     GenericDDLResolver,
 )
+from scavengarr.infrastructure.hoster_resolvers.voe import VoePoolConfig
 from scavengarr.infrastructure.hoster_resolvers.xfs import ALL_XFS_CONFIGS, XFSResolver
 from scavengarr.infrastructure.plugins.httpx_base import HttpxPluginBase
 from scavengarr.infrastructure.plugins.playwright_base import PlaywrightPluginBase
@@ -132,3 +133,16 @@ async def test_lifespan_wires_verify_streams_to_the_resolver_precheck(
         assert registry._verify_playback is verify_streams
         for name in ("voe", "streamtape", "upns", "rpmplay", "mediathek", "vidhide"):
             assert registry._resolvers[name].cdn_precheck is not verify_streams
+
+
+async def test_voe_reads_the_mirror_cache_and_config() -> None:
+    cache = cast(object, object())
+    settings = VoePoolConfig(discovery_window=7)
+    async with httpx.AsyncClient() as client:
+        resolvers = build_hoster_resolvers(
+            client, None, cache=cache, voe_config=settings
+        )
+
+    (voe,) = [r for r in resolvers if r.name == "voe"]
+    assert getattr(voe, "_cache", None) is cache
+    assert getattr(voe, "_settings", None) is settings
