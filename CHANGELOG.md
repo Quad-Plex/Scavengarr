@@ -4,6 +4,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Fixed: Health Probes Retry a HEAD 404 with a Ranged GET
+
+- `HealthProber` falls back to the ranged `GET` (`Range: bytes=0-0`) on a `HEAD` 404 as well as 405 and 501, so a site whose nginx serves `GET /` but answers `HEAD /` with 404 (oha.to) counts as reachable; challenge detection reads the GET body on that path. A 404 from both methods still scores unreachable.
+- Tests: `test_health_prober.py` (HEAD 404 falls back to GET, GET 404 stays unhealthy, a GET-body challenge after HEAD 404) and `test_plugin_health.py`.
+
 ### Added: VOE Mirror Pool
 
 - `voe.sx` is behind DDoS-Guard and answers many VPN/datacenter exits with `403`, while its rotating official Cloudflare mirrors serve the same video IDs. `VoeResolver` retries those mirrors, learns the current canonical domain, and persists a closed-world, host-validated pool in `voe:mirrors:v1` with an explicit 30-day TTL; the three seed mirrors are reserved.

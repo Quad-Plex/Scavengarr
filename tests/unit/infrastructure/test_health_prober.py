@@ -27,12 +27,27 @@ class TestProbe:
     @respx.mock
     async def test_404_returns_not_ok(self) -> None:
         respx.head(_URL).respond(404)
+        respx.get(_URL).respond(404)
         async with httpx.AsyncClient() as client:
             prober = HealthProber(http_client=client)
             result = await prober.probe(_URL)
 
         assert result.ok is False
         assert result.http_status == 404
+
+    @respx.mock
+    async def test_head_404_falls_back_to_get(self) -> None:
+        """Some servers answer HEAD with 404 while GET serves the page."""
+        head = respx.head(_URL).respond(404)
+        get = respx.get(_URL).respond(200)
+        async with httpx.AsyncClient() as client:
+            prober = HealthProber(http_client=client)
+            result = await prober.probe(_URL)
+
+        assert result.ok is True
+        assert result.http_status == 200
+        assert head.called
+        assert get.called
 
     @respx.mock
     async def test_500_returns_not_ok(self) -> None:
@@ -146,6 +161,20 @@ class TestCaptchaDetection:
         assert result.ok is False
         assert result.error_kind == "captcha"
         assert result.http_status == 503
+
+    @respx.mock
+    async def test_404_get_fallback_with_cf_body_detects_captcha(self) -> None:
+        cf_html = "<html><title>Just a moment</title></html>"
+        respx.head(_URL).respond(404)
+        respx.get(_URL).respond(403, text=cf_html)
+        async with httpx.AsyncClient() as client:
+            prober = HealthProber(http_client=client)
+            result = await prober.probe(_URL)
+
+        assert result.captcha_detected is True
+        assert result.ok is False
+        assert result.error_kind == "captcha"
+        assert result.http_status == 403
 
     @respx.mock
     async def test_get_fallback_normal_page_not_captcha(self) -> None:

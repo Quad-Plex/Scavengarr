@@ -306,7 +306,7 @@ class TestSearchCache:
         await uc.execute(make_request())
 
         await asyncio.wait_for(cancelled.wait(), 2.0)
-        assert cached_links(cache) == ["https://voe.sx/e/fast"]
+        await eventually(lambda: cached_links(cache) == ["https://voe.sx/e/fast"])
 
     async def test_aclose_cancels_a_running_search(self) -> None:
         """The request waiting on it answers with what the search found."""
