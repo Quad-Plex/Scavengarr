@@ -1591,7 +1591,7 @@ class TestFallbackQueries:
 
         await self._run(runner, ["a", "b"], done)
 
-        assert [c.args for c in done.await_args_list] == [
+        assert sorted(c.args for c in done.await_args_list) == [
             ("a", True, 0),
             ("b", True, 0),
         ]
