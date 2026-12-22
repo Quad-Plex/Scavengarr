@@ -2,13 +2,15 @@
 
 All notable changes to Scavengarr are documented in this file. Format: version, date, grouped changes. Newest entries first.
 
-## Unreleased (staging)
+## v0.6.4 - 2026-12-22
+
+Stremio: an answer waits by default at most 2 s past its answer budget for running resolutions, German titles are also searched in their second spelling, and dead alternatives no longer hold probe slots. Sources: the new plugins `oha` and `scnlog_stream`, the new `multiup` and the rewritten `gofile` resolver, and a mirror pool for VOE. Fixes: MegaKino refreshes its token cookie, and a host that a preferred `GET` cannot connect to counts as unreachable. Dependencies: 20 minor and patch updates and python-dateutil 4.0.0.
 
 ### Changed: Bounded Stream Answers and Cheaper Probing
 
 - The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.
 - A German language group also searches a title's second spelling, all umlauts written out (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept; decomposed umlauts too) and `&` as `und`, for the full title and the base title before the colon: at most two fallback queries per title. German sites index either spelling. A plugin gets them only after all its usual queries finished without a result (its mirror standby's results and those the episode filter dropped count), independently of the other plugins; `stremio_search_start` logs them as `fallback_queries`.
-- The probe window caps links per hoster, language and source, with an aggregate cap of twice `stremio.max_links_per_hoster` per hoster and language across sources: one site can no longer crowd out another site's links of the same hoster, and one hoster cannot fill the window through many sources.
+- The probe window caps links per hoster, language and source, with an aggregate cap of twice `stremio.max_links_per_hoster` per hoster and language across sources: one site alone cannot take all slots of a hoster, and one hoster cannot fill the window through many sources. The aggregate cap goes by rank: two higher-ranked sources can fill it, and a third source's links for that hoster are then left out.
 - A host that refuses `HEAD` but answers the `GET` fallback is remembered for five minutes: its later links skip `HEAD`. A failing `GET` clears the hint.
 - `SearchProgress` groups its results by plugin once per cache write instead of rescanning all results per finished plugin.
 - The Stremio stream response carries a `Server-Timing` header with the answer's duration (also on empty answers), exposed to browser clients with `X-Cache` and `X-Search-Complete`.
@@ -21,7 +23,7 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ### Fixed: "und" for an Ampersand in the Title Match
 
-- A reference title with `&` also counts with `und` in its place, so a result without a year that a German site lists as "Bibi und Tina" matches "Bibi & Tina"; `und` counted as an added word before.
+- A reference title with `&` also counts with `und` in its place, so a result without a year that a German site lists as "Title A und Title B" matches "Title A & Title B"; `und` counted as an added word before.
 - Tests: `test_title_matcher.py`.
 
 ### Fixed: 800p Quality Badges Rank as 720p
@@ -68,6 +70,10 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 - Stremio's stream converter keeps only `SearchResult.validated_links` when non-empty, so dead alternatives rejected by link validation (or left out by a pre-validated plugin) do not enter hoster resolution and hold probe slots until their timeout; a validation rejection, including a timeout or unreachable-host skip, is final for an alternative once another link keeps the result.
 - Link validation allows 8 concurrent checks per host (`_MAX_CONCURRENT_PER_HOST`, was 4); the total stays bounded by `validation_max_concurrent`.
 - Tests: `test_stream_converter.py`, `test_search_engine.py`, `test_hoster_registry.py`, `test_check_playable.py`, `test_resolver_wiring.py` and the VOE, Streamtape, XFS, UPN Share and Mediathek resolver tests. In a paired cold-request benchmark across six movies and series, the mean answer time fell from 16.9 s to 10.8 s and probe attempts from 151 to 90.
+
+### Changed: Dependency Updates
+
+- Two Dependabot groups of 7 (PR #42) and 13 (PR #45) minor and patch updates, and python-dateutil 2.9.0.post0 to 4.0.0 (PR #43).
 
 ---
 
