@@ -158,11 +158,13 @@ class _Failure:
 
     *dead* is a verdict on the link (404/410); *blocked* may be the exit or
     the mirror (403, 5xx, transport error); *retry* is a page that is not a
-    voe player, so the mirror is suspect but the link is not. *host* is the
-    responder (a redirect target included), not necessarily the requested one.
+    voe player, so the mirror is suspect but the link is not; *skipped* got no
+    request because the deadline was used up, so it says nothing about the
+    mirror and is never recorded against it. *host* is the responder (a
+    redirect target included), not necessarily the requested one.
     """
 
-    kind: Literal["dead", "blocked", "retry"]
+    kind: Literal["dead", "blocked", "retry", "skipped"]
     host: str | None = None
 
 
@@ -658,11 +660,15 @@ class VoeResolver:
         headers: dict[str, str],
         deadline: float,
         base_timeout: float,
-    ) -> httpx.Response | None:
-        """One GET bounded by the candidate budget, retries included."""
+    ) -> httpx.Response | Literal["blocked", "skipped"]:
+        """One GET bounded by the candidate budget, retries included.
+
+        Without a response, the ``_Failure`` kind: *blocked* for a request
+        that failed or timed out, *skipped* when no budget was left to send it.
+        """
         timeout = _remaining_timeout(deadline, base_timeout)
         if timeout is None:
-            return None
+            return "skipped"
         try:
             async with asyncio.timeout(timeout):
                 return await self._http.get(
@@ -673,7 +679,7 @@ class VoeResolver:
                 )
         except (httpx.HTTPError, TimeoutError) as exc:
             log.debug("voe_request_failed", url=url, error=type(exc).__name__)
-            return None
+            return "blocked"
 
     async def _try_embed(
         self,
@@ -690,8 +696,8 @@ class VoeResolver:
             else self._settings.mirror_timeout_seconds
         )
         resp = await self._get(candidate, headers, deadline, timeout)
-        if resp is None:
-            return _Failure("blocked", host=_host_of(candidate))
+        if isinstance(resp, str):
+            return _Failure(resp, host=_host_of(candidate))
         log.debug("voe_page_status", url=candidate, status=resp.status_code)
         if resp.status_code != 200:
             log.debug("voe_http_error", status=resp.status_code, url=candidate)
@@ -710,8 +716,8 @@ class VoeResolver:
             redirect_url = js_match.group(1)
             log.debug("voe_js_redirect", target=redirect_url)
             resp = await self._get(redirect_url, headers, deadline, timeout)
-            if resp is None:
-                return _Failure("blocked", host=_host_of(redirect_url))
+            if isinstance(resp, str):
+                return _Failure(resp, host=_host_of(redirect_url))
             if resp.status_code != 200:
                 log.debug(
                     "voe_redirect_error",
@@ -728,7 +734,7 @@ class VoeResolver:
         host = _host_of(embed_url)
         if is_primary:
             # A 200 challenge/interstitial is not a verdict on the link.
-            if _looks_like_challenge(html):
+            if _looks_like_challenge(html) and not _looks_like_player(html):
                 log.debug("voe_primary_challenge", url=embed_url)
                 return _Failure("blocked", host=host)
             return _Page(html, embed_url)
@@ -793,6 +799,9 @@ class VoeResolver:
             if outcome.kind == "dead" and is_primary:
                 # The voe.sx primary itself says the video is gone.
                 return None, None
+            if outcome.kind == "skipped":
+                blocked_any = True
+                break
             self._note_outcome(candidate, outcome)
             if outcome.kind != "dead":
                 blocked_any = True
@@ -818,6 +827,8 @@ class VoeResolver:
             if isinstance(outcome, _Page):
                 await self._learn_page(candidate, outcome, is_primary=False)
                 return outcome.html, outcome.embed_url
+            if outcome.kind == "skipped":
+                break
             self._note_outcome(candidate, outcome)
         self._start_discovery(url)
         raise ResolutionUnavailable(f"voe mirrors unavailable for {url}")
@@ -860,7 +871,8 @@ class VoeResolver:
                     await self._learn_page(candidates[0], outcome, is_primary=False)
                     log.info("voe_mirror_discovered", host=host)
                     return True
-                self._note_outcome(candidates[0], outcome)
+                if outcome.kind != "skipped":
+                    self._note_outcome(candidates[0], outcome)
                 return False
 
         try:

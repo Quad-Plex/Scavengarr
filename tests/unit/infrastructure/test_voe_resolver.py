@@ -762,6 +762,188 @@ class TestVoeResolver:
         assert outcome.kind == "blocked"
 
     @pytest.mark.asyncio
+    async def test_uncontacted_mirror_stays_available(self) -> None:
+        """Hanging seeds use up the deadline; the healthy one is used later."""
+        blocked = MagicMock()
+        blocked.status_code = 403
+
+        player = MagicMock()
+        player.status_code = 200
+        player.text = (
+            "<html><script>var c = {'mp4': "
+            "'https://cdn.example.com/video.mp4'};</script></html>"
+        )
+        player.url = "https://jeremyparticipantanything.com/e/abc123"
+
+        async def get(url: str, **kwargs: object) -> MagicMock:
+            if "voe.sx" in url:
+                return blocked
+            if "jeremyparticipantanything.com" in url:
+                return player
+            await asyncio.sleep(10)
+            raise AssertionError("the request must be cut at its timeout")
+
+        head = MagicMock()
+        head.status_code = 200
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.get = AsyncMock(side_effect=get)
+        client.head = AsyncMock(return_value=head)
+        # Two hanging seeds leave at most 0.2 s, below the 0.3 s threshold.
+        resolver = VoeResolver(
+            http_client=client,
+            discovery=False,
+            config=VoePoolConfig(
+                mirror_timeout_seconds=0.6,
+                embed_deadline_seconds=1.4,
+                failures_before_cooldown=2,
+                failure_cooldown_seconds=60.0,
+            ),
+        )
+
+        for _ in range(2):
+            with pytest.raises(ResolutionUnavailable):
+                await resolver.resolve("https://voe.sx/e/abc123")
+
+        assert "jeremyparticipantanything.com" not in resolver._failures
+        assert "jeremyparticipantanything.com" not in resolver._cooldown
+        assert set(resolver._cooldown) == {
+            "goofy-banana.com",
+            "juliaeachsomeone.com",
+        }
+
+        result = await resolver.resolve("https://voe.sx/e/abc123")
+
+        assert result is not None
+        assert result.video_url == "https://cdn.example.com/video.mp4"
+        assert result.headers == {"Referer": player.url}
+
+    @pytest.mark.asyncio
+    async def test_uncontacted_redirect_target_is_not_a_failure(self) -> None:
+        redirect = MagicMock()
+        redirect.status_code = 200
+        redirect.text = (
+            "<html><title>Redirecting...</title><script>"
+            "window.location.href = 'https://target.example/e/abc123';"
+            "</script></html>"
+        )
+        redirect.url = "https://goofy-banana.com/e/abc123"
+
+        def slow_redirect(*args: object, **kwargs: object) -> MagicMock:
+            # Blocks on purpose: the request must use up the deadline without
+            # its own asyncio timeout firing.
+            time.sleep(0.75)
+            return redirect
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.get = AsyncMock(side_effect=slow_redirect)
+        resolver = VoeResolver(
+            http_client=client,
+            discovery=False,
+            config=VoePoolConfig(embed_deadline_seconds=1.0),
+        )
+
+        with pytest.raises(ResolutionUnavailable):
+            await resolver.resolve("https://goofy-banana.com/e/abc123")
+
+        client.get.assert_awaited_once()
+        assert "target.example" not in resolver._failures
+        assert resolver._failures == {}
+
+    @pytest.mark.asyncio
+    async def test_discover_and_fail_without_budget_records_no_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            voe_module,
+            "_discovery_candidates",
+            lambda: ["one.example", "two.example", "three.example"],
+        )
+        client = AsyncMock(spec=httpx.AsyncClient)
+        resolver = VoeResolver(http_client=client)
+        await resolver._ensure_mirrors()
+
+        with pytest.raises(ResolutionUnavailable):
+            await resolver._discover_and_fail(
+                "https://voe.sx/e/abc123", resolver._headers(), time.monotonic()
+            )
+
+        discovery_started = resolver._discovery_task is not None
+        await resolver.cleanup()
+
+        client.get.assert_not_awaited()
+        assert resolver._failures == {}
+        assert resolver._cooldown == {}
+        assert discovery_started
+
+    @pytest.mark.asyncio
+    async def test_background_discovery_without_budget_records_no_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            voe_module, "_discovery_candidates", lambda: ["one.example"]
+        )
+        client = AsyncMock(spec=httpx.AsyncClient)
+        resolver = VoeResolver(
+            http_client=client,
+            config=VoePoolConfig(discovery_deadline_seconds=0.0),
+        )
+        await resolver._ensure_mirrors()
+
+        await resolver._discover("https://voe.sx/e/abc123")
+
+        client.get.assert_not_awaited()
+        assert resolver._failures == {}
+
+    @pytest.mark.asyncio
+    async def test_timeout_cut_by_the_deadline_is_a_failure(self) -> None:
+        """A request that was sent counts, even with a shortened timeout."""
+
+        async def hang(*args: object, **kwargs: object) -> None:
+            await asyncio.sleep(10)
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.get = AsyncMock(side_effect=hang)
+        resolver = VoeResolver(
+            http_client=client,
+            discovery=False,
+            config=VoePoolConfig(
+                mirror_timeout_seconds=5.0, embed_deadline_seconds=0.8
+            ),
+        )
+
+        with pytest.raises(ResolutionUnavailable):
+            await resolver.resolve("https://goofy-banana.com/e/abc123")
+
+        client.get.assert_awaited_once()
+        assert resolver._failures["goofy-banana.com"] == 1
+
+    @pytest.mark.asyncio
+    async def test_primary_player_with_challenge_marker_is_used(self) -> None:
+        page = MagicMock()
+        page.status_code = 200
+        page.text = (
+            "<html><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'>"
+            "</script><script>var c = {'mp4': "
+            "'https://cdn.example.com/video.mp4'};</script></html>"
+        )
+        page.url = "https://voe.sx/e/abc123"
+
+        head = MagicMock()
+        head.status_code = 200
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.get = AsyncMock(return_value=page)
+        client.head = AsyncMock(return_value=head)
+
+        resolver = VoeResolver(http_client=client, discovery=False)
+        result = await resolver.resolve("https://voe.sx/e/abc123")
+
+        assert result is not None
+        assert result.video_url == "https://cdn.example.com/video.mp4"
+        client.get.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_cache_corruption_falls_back_to_seeds(self) -> None:
         cache = _FakeCache()
         cache.data["voe:mirrors:v1"] = {"hosts": "not-a-list"}
