@@ -181,6 +181,7 @@ The background searches follow these rules (`title_search.py`):
 
 The answer budget decides when a request stops waiting for its search, and the plugin timeout decides when a plugin is cut.
 A mirror group's standby is the exception: it is the extra run for this answer, so it gets the time left of the answer budget once its slot is acquired, and is not started when that has passed, the wait for the slot included.
+Resolutions still running at the budget get `stremio.post_budget_grace_seconds` more; the ones the grace cuts resolve again in the background, for the next request.
 The diagram shows a search with one plugin that holds its slot at once and one that waits for a slot.
 The rules behind it (the slots, the plugin timeout, the breaker and the late results) are in [the Stremio search timing](architecture.md#the-stremio-search-timing).
 

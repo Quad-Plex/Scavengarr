@@ -317,7 +317,9 @@ class ResolveFlow:
         grace, 4.1-4.4 s, for one link resolved for the first time); with
         none, no run starts. Otherwise the streams resolve as
         ``_resolve_as_results_arrive`` describes, with the search's results
-        up to *budget_ends* (the answer budget).
+        up to *budget_ends* (the answer budget); the resolutions of a done
+        search that the grace cut resolve again in the background, for the
+        next request.
         """
         cached_fn = self._cached_resolution_fn
         if from_cache and cached_fn is not None:
@@ -347,13 +349,16 @@ class ResolveFlow:
                         key, progress, plugin_languages, resolve_fn
                     )
                 return window, cached
-        return await self._resolve_as_results_arrive(
+        window, resolved, grace_cut = await self._resolve_as_results_arrive(
             progress,
             plugin_languages,
             resolve_fn,
             deadline=deadline,
             budget_ends=budget_ends,
         )
+        if grace_cut:
+            self.resolve_in_background(key, progress, plugin_languages, resolve_fn)
+        return window, resolved
 
     def resolve_in_background(
         self,
@@ -364,11 +369,12 @@ class ResolveFlow:
     ) -> bool:
         """Resolve *progress*'s links in the background for the next request,
         as its results arrive: a cached answer's links without a cached
-        outcome, or the results of a search that goes on after the answer
-        (a continuing search, a refresh, a completion). One run per cache
-        key at a time: a hand-over while the key's run runs waits for it
-        and starts when it ends, in order; cached answers (all alike) wait
-        once. Returns whether a run started now.
+        outcome, the resolutions the grace cut, or the results of a search
+        that goes on after the answer (a continuing search, a refresh, a
+        completion). One run per cache key at a time: a hand-over while the
+        key's run runs waits for it and starts when it ends, in order;
+        cached answers (all alike) wait once. Returns whether a run started
+        now.
         """
         if key in self._background_resolutions:
             queue = self._next_runs.setdefault(key, [])
@@ -485,7 +491,7 @@ class ResolveFlow:
         deadline: float,
         budget_ends: float = math.inf,
         background: bool = False,
-    ) -> tuple[list[RankedStream], dict[int, ResolvedStream]]:
+    ) -> tuple[list[RankedStream], dict[int, ResolvedStream], bool]:
         """Resolve the search's links while it runs; stop when the answer is due.
 
         Each new batch of results is ranked with the ones before and handed
@@ -496,11 +502,16 @@ class ResolveFlow:
         takes the results known then. The answer is due when
         ``resolve_target_count``
         hosters have a video, or when the search is done (or past the
-        budget) and no resolution runs or is due, at the latest at
-        *deadline*; resolutions still running then are cancelled. In the
+        budget) and no resolution runs or is due, at the latest
+        ``post_budget_grace_seconds`` after the budget or at *deadline*;
+        resolutions still running then are cancelled. In the
         *background* (no answer waits) there is no target: every hoster
         resolves until done or the deadline, which fills the resolver's
         cache.
+
+        The last value returned says whether the grace cut resolutions of a
+        search that is done; those of a search still running are not the
+        caller's to continue, ``TitleSearch`` hands them over at the budget.
         """
         changed = asyncio.Event()
         resolution = HosterResolution(
@@ -514,6 +525,7 @@ class ResolveFlow:
         full: list[RankedStream] = []
         seen = 0
         reason = "deadline"
+        grace_cut = False
         post_budget_deadline: float | None = None
         phase = "background_resolve" if background else "resolve"
         progress.listen(changed)
@@ -566,6 +578,8 @@ class ResolveFlow:
                         and post_budget_deadline is not None
                         and now >= post_budget_deadline
                     ):
+                        # Resolutions still run: pending() held above
+                        grace_cut = progress.done
                         reason = "done" if progress.done else "budget"
                         break
                     remaining = deadline - now
@@ -596,4 +610,4 @@ class ResolveFlow:
             video_streams=resolution.videos(),
             unfinished=unfinished,
         )
-        return resolution.ranked, resolved
+        return resolution.ranked, resolved, grace_cut

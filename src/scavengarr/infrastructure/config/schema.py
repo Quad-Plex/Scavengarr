@@ -333,10 +333,10 @@ class StremioConfig(BaseModel):
         description=(
             "After the answer budget, how long an answer still waits for "
             "resolutions already running before it goes out with what is "
-            "resolved. Pending resolutions are cancelled at the end of the "
-            "grace (their partial work stays in the resolver cache); 0 "
-            "answers at the budget, and the answer can otherwise wait until "
-            "stream_deadline_seconds."
+            "resolved. Resolutions still running at the end of the grace are "
+            "cancelled and resolve again in the background, for the next "
+            "request; 0 answers at the budget, and the answer can otherwise "
+            "wait until stream_deadline_seconds."
         ),
     )
     plugin_health_interval_seconds: float = Field(

@@ -6,7 +6,7 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ### Changed: Bounded Stream Answers and Cheaper Probing
 
-- The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; pending resolutions are cancelled at the end of the grace and their outcomes stay in the resolver cache for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.
+- The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.
 - A German language group also searches one combined umlaut transliteration (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept) and, for a title with `&`, its `und` spelling. German sites index either spelling; only the German group gets them, and at most two extra queries are added.
 - The probe window caps links per hoster, language and source, with an aggregate cap of twice `stremio.max_links_per_hoster` per hoster and language across sources: one site can no longer crowd out another site's links of the same hoster, and one hoster cannot fill the window through many sources.
 - A host that refuses `HEAD` but answers the `GET` fallback is remembered for five minutes: its later links skip `HEAD`. A failing `GET` clears the hint.
