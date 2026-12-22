@@ -247,6 +247,7 @@ The search runner counts the dropped results per plugin in the plugins' long-ter
 |---|---|
 | Score | `max(token_sort_ratio, token_set_ratio) / 100` of `rapidfuzz` on normalised strings (lower case, ASCII, no punctuation). |
 | Extra words | The set ratio loses `title_extra_words_penalty` when the result adds words to the reference title, not when it only drops words. |
+| Ampersand | A reference title with `&` also counts with `und` in its place ("Bibi und Tina" for "Bibi & Tina"). |
 | Year bonus | A result year within the tolerance adds `title_year_bonus`. |
 | Year gate | A known result year outside the tolerance drops the result (reason `year`), whatever its text score. |
 | Missing year | Without a year on the result or the reference, a candidate counts only when its words are the reference title's words or a part of them (German umlaut spellings folded); a fuzzy score alone (a sequel's title one letter longer) or added words drop the result. |

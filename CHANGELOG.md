@@ -19,6 +19,11 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 - A host whose links skip `HEAD` counts as unreachable when the `GET` cannot connect (`ConnectError`, `ConnectTimeout`), as it does after a `HEAD`: its other links are skipped for the back-off time and the hint is cleared. Before, the link was cached as invalid like a dead link and the host's next link tried to connect again. A `GET` after an answered `HEAD` still marks nothing.
 - Tests: `test_link_validator.py`.
 
+### Fixed: "und" for an Ampersand in the Title Match
+
+- A reference title with `&` also counts with `und` in its place, so a result without a year that a German site lists as "Bibi und Tina" matches "Bibi & Tina"; `und` counted as an added word before.
+- Tests: `test_title_matcher.py`.
+
 ### Fixed: 800p Quality Badges Rank as 720p
 
 - `_BADGE_TO_QUALITY` maps the non-standard `800p` badge (Oha.to lists DoodStream links with it) to the 720p tier instead of leaving the link's quality unknown until playback measurement; `quality_from_resolution()` already classifies 1280x800 video as 720p.
