@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from contextvars import ContextVar
 from unittest.mock import AsyncMock, MagicMock
 
@@ -1424,6 +1425,236 @@ class TestPluginDone:
             ("m2", True, 0),
             ("open", True, 0),
         ]
+
+
+class TestFallbackQueries:
+    """A plugin that finds nothing with the usual queries searches the
+    fallback queries (a German title's other spelling) as its second step."""
+
+    _USUAL = ("Kase Ol Der Film", "Kase Ol")
+    _FALLBACK = ("Kaese und Oel Der Film", "Kaese und Oel")
+
+    def _site(
+        self, answers: Mapping[str, list[SearchResult] | Exception], log: list[str]
+    ) -> MagicMock:
+        """A plugin answering per query (nothing by default), its calls in
+        *log*."""
+
+        async def _search(query: str, **_kwargs: object) -> list[SearchResult]:
+            log.append(query)
+            answer = answers.get(query, [])
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        plugin = _plugin([])
+        plugin.search = AsyncMock(side_effect=_search)
+        return plugin
+
+    async def _run(
+        self,
+        runner: PluginSearchRunner,
+        names: list[str],
+        on_plugin_done: AsyncMock,
+        on_results: AsyncMock | None = None,
+    ) -> list[SearchResult]:
+        pool = ConcurrencyPool(httpx_slots=10, pw_slots=10)
+        async with pool.request() as budget:
+            return await runner.search_with_fallback(
+                names,
+                list(self._USUAL),
+                2000,
+                fallback_queries=self._FALLBACK,
+                budget=budget,
+                on_results=on_results,
+                on_plugin_done=on_plugin_done,
+            )
+
+    async def test_a_plugin_with_results_gets_the_usual_queries_only(self) -> None:
+        calls: list[str] = []
+        done = AsyncMock()
+        site = self._site({"Kase Ol": [_sr("https://a/1")]}, calls)
+
+        await self._run(_runner(_registry({"a": site})), ["a"], done)
+
+        assert calls == list(self._USUAL)
+        done.assert_awaited_once_with("a", True, 0)
+
+    async def test_a_plugin_without_results_gets_the_fallback_after_them(self) -> None:
+        calls: list[str] = []
+        done = AsyncMock(side_effect=lambda *_args: calls.append("done"))
+        on_results = AsyncMock()
+        same = {q: [_sr("https://a/1")] for q in self._FALLBACK}
+        runner = _runner(_registry({"a": self._site(same, calls)}))
+
+        results = await self._run(runner, ["a"], done, on_results)
+
+        assert calls == [*self._USUAL, *self._FALLBACK, "done"]
+        done.assert_awaited_once_with("a", True, 0)
+        assert [r.download_link for r in results] == ["https://a/1"]
+        on_results.assert_awaited_once()
+
+    async def test_the_fallback_starts_after_every_usual_query(self) -> None:
+        """One usual query answers empty at once, the other one late."""
+        ended: list[str] = []
+        seen: list[tuple[str, ...]] = []
+
+        async def _search(query: str, **_kwargs: object) -> list[SearchResult]:
+            if query in self._FALLBACK:
+                seen.append(tuple(ended))
+            elif query == self._USUAL[0]:
+                await asyncio.sleep(0.02)
+            ended.append(query)
+            return []
+
+        site = _plugin([])
+        site.search = AsyncMock(side_effect=_search)
+
+        await self._run(_runner(_registry({"a": site})), ["a"], AsyncMock())
+
+        assert len(seen) == 2
+        assert all(set(self._USUAL) <= set(before) for before in seen)
+
+    async def test_a_plugin_with_a_timeout_gets_no_fallback(self) -> None:
+        plugin = _plugin([])
+        plugin.search = _answer_after(10, [])
+        done = AsyncMock()
+        runner = _runner(_registry({"a": plugin}), plugin_timeout=0.01)
+
+        await self._run(runner, ["a"], done)
+
+        assert plugin.search.await_count == len(self._USUAL)
+        done.assert_awaited_once_with("a", False, 0)
+
+    async def test_a_plugin_with_one_failed_query_gets_no_fallback(self) -> None:
+        calls: list[str] = []
+        done = AsyncMock()
+        site = self._site({"Kase Ol": RuntimeError("boom")}, calls)
+
+        await self._run(_runner(_registry({"a": site})), ["a"], done)
+
+        assert calls == list(self._USUAL)
+        done.assert_awaited_once_with("a", False, 0)
+
+    async def test_a_failed_fallback_leaves_the_plugin_unfinished(self) -> None:
+        done = AsyncMock()
+        site = self._site({"Kaese und Oel": RuntimeError("boom")}, [])
+
+        await self._run(_runner(_registry({"a": site})), ["a"], done)
+
+        done.assert_awaited_once_with("a", False, 0)
+
+    async def test_results_the_episode_filter_dropped_are_results(self) -> None:
+        calls: list[str] = []
+        done = AsyncMock()
+        runner = _runner(
+            _registry({"a": self._site({"Kase Ol": [_sr("https://a/1")]}, calls)}),
+            episode_filter_fn=lambda _results, _season, _episode: [],
+        )
+
+        await self._run(runner, ["a"], done)
+
+        assert calls == list(self._USUAL)
+        done.assert_awaited_once_with("a", True, 1)
+
+    async def test_the_drops_of_the_fallback_count(self) -> None:
+        done = AsyncMock()
+        answers = {q: [_sr("https://a/1")] for q in self._FALLBACK}
+        runner = _runner(
+            _registry({"a": self._site(answers, [])}),
+            episode_filter_fn=lambda _results, _season, _episode: [],
+        )
+
+        await self._run(runner, ["a"], done)
+
+        done.assert_awaited_once_with("a", True, 2)
+
+    async def test_a_slow_plugin_does_not_delay_anothers_fallback(self) -> None:
+        """The slow plugin ends once the other one's fallback ran: a runner
+        waiting for every plugin first never gets there."""
+        fallback_ran = asyncio.Event()
+
+        async def _fast(query: str, **_kwargs: object) -> list[SearchResult]:
+            if query == self._FALLBACK[1]:
+                fallback_ran.set()
+            return []
+
+        async def _slow(*_args: object, **_kwargs: object) -> list[SearchResult]:
+            await fallback_ran.wait()
+            return [_sr("https://b/1")]
+
+        fast, slow = _plugin([]), _plugin([])
+        fast.search = AsyncMock(side_effect=_fast)
+        slow.search = AsyncMock(side_effect=_slow)
+        done = AsyncMock()
+        runner = _runner(_registry({"a": fast, "b": slow}), plugin_timeout=1.0)
+
+        await self._run(runner, ["a", "b"], done)
+
+        assert [c.args for c in done.await_args_list] == [
+            ("a", True, 0),
+            ("b", True, 0),
+        ]
+        assert fast.search.await_count == 4
+        assert slow.search.await_count == 2
+
+    async def test_a_standbys_results_count_for_its_member(self) -> None:
+        member: list[str] = []
+        standby: list[str] = []
+        plugins = {
+            "m1": self._site({}, member),
+            "m2": self._site({"Kase Ol": [_sr("https://m/1")]}, standby),
+        }
+        done = AsyncMock()
+        runner = _runner(_registry(plugins), mirror_groups={"m1": "g", "m2": "g"})
+
+        await self._run(runner, ["m1", "m2"], done)
+
+        assert member == standby == list(self._USUAL)
+        assert sorted(c.args for c in done.await_args_list) == [
+            ("m1", True, 0),
+            ("m2", True, 0),
+        ]
+
+    async def test_the_fallback_uses_the_standby(self) -> None:
+        plugins = {
+            "m1": self._site({}, []),
+            "m2": self._site({"Kaese und Oel": [_sr("https://m/1")]}, []),
+        }
+        runner = _runner(_registry(plugins), mirror_groups={"m1": "g", "m2": "g"})
+
+        results = await self._run(runner, ["m1", "m2"], AsyncMock())
+
+        assert [r.metadata["standby_for"] for r in results] == ["m1"]
+
+    async def test_cancelling_the_search_cancels_the_fallback(self) -> None:
+        started = asyncio.Event()
+        cancelled: list[str] = []
+
+        async def _search(query: str, **_kwargs: object) -> list[SearchResult]:
+            if query in self._FALLBACK:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.append(query)
+                    raise
+            return []
+
+        site = _plugin([])
+        site.search = AsyncMock(side_effect=_search)
+        done = AsyncMock()
+        search = asyncio.create_task(
+            self._run(_runner(_registry({"a": site})), ["a"], done)
+        )
+        await asyncio.wait_for(started.wait(), 1)
+
+        search.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await search
+
+        assert cancelled
+        done.assert_not_awaited()
 
 
 class TestPageClaim:

@@ -107,7 +107,8 @@ Title and year come from the suggest entry with the requested id; an answer with
 Plugins declare their `languages` (default `["de"]`), and the use case groups the plugins by identical language lists.
 It looks up the titles of every language a stream plugin searches in, in parallel, and searches each group with its languages' queries (`application/stremio/queries.py`).
 A group's queries are the full title and, for a title with a colon, the base title before it, plus each language's `search_titles` cleaned as one query (no colon-base fallback for those).
-A German-language group also gets one combined umlaut transliteration (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept) and, for a title with `&`, its `und` spelling: German sites index either spelling.
+A German title with an umlaut or `&` also has a second spelling, because German sites index either one: all umlauts written out (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept) and `&` as `und`, for the full title and for the base title before the colon (at most two fallback queries per title).
+A plugin searches these fallback queries only after all its usual queries finished without a result, independently of the other plugins; results of its mirror standby and results the episode filter dropped count as results, and a plugin with a timeout or an error gets no fallback queries.
 Every title info carries the request's series titles in all those languages (`series_titles`), so a partial match is judged alike in every group and the locating plugins get the same titles whichever plugins a request selects.
 
 The use case reads the request's Cinemeta meta once (`SeriesMetaPort`, `CinemetaClient` in `infrastructure/stremio/cinemeta.py`, cached for 7 days).

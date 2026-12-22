@@ -209,8 +209,9 @@ def probe_key(stream: RankedStream) -> tuple[str, str, str] | None:
     Keying only on hoster also let one site's flood crowd out *another*
     site's links of the same hoster: every Scnlog release enters as
     ``multiup`` (and resolves to ``gofile``), so a whole German 5.1 pool
-    shared two slots. Adding the source keeps each site's own links capped
-    while giving every site its share.
+    shared two slots. Adding the source caps each site's links on their own.
+    It guarantees no site a slot: the aggregate cap of
+    ``cap_links_per_hoster`` goes by rank.
     """
     key = hoster_key(stream)
     if key is None:
@@ -252,11 +253,12 @@ def cap_links_per_hoster(
     title: a site whose unlabelled 1080p stream ranks below a flood of
     ``HD`` (720p) guesses never resolved, so the answer showed only 720p
     (2026-11-17, Harry Potter). The key includes the source plugin
-    (``probe_key``) so one site's links cannot crowd out another site's links
-    of the same hoster, and an aggregate cap of twice *per_hoster* per hoster
-    and language keeps one hoster from filling the window through many
-    sources. The capped list stays in rank order, so the probe window holds
-    each key's best links and the other keys' too.
+    (``probe_key``) so one site alone cannot take all of a hoster's slots,
+    and an aggregate cap of twice *per_hoster* per hoster and language keeps
+    one hoster from filling the window through many sources. The aggregate
+    cap goes by rank: two better-ranked sources can use it up, and a third
+    one's links of that hoster are left out. The capped list stays in rank
+    order.
 
     *exempt* URLs are always kept and do not count against their hoster: a
     link whose stream already resolved (or is cached alive) must not be

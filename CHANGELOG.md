@@ -7,12 +7,12 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 ### Changed: Bounded Stream Answers and Cheaper Probing
 
 - The answer waits at most `stremio.post_budget_grace_seconds` (default 2 s) for resolutions already running after the answer budget, then goes out with what is resolved; resolutions still running at the end of the grace are cancelled and resolve again in the background, for the next request. Before, an answer could wait until `stremio.stream_deadline_seconds` for them.
-- A German language group also searches one combined umlaut transliteration (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept) and, for a title with `&`, its `und` spelling. German sites index either spelling; only the German group gets them, and at most two extra queries are added.
+- A German language group also searches a title's second spelling, all umlauts written out (`ä`→`ae`, `ö`→`oe`, `ü`→`ue`, `ß`→`ss`, case kept; decomposed umlauts too) and `&` as `und`, for the full title and the base title before the colon: at most two fallback queries per title. German sites index either spelling. A plugin gets them only after all its usual queries finished without a result (its mirror standby's results and those the episode filter dropped count), independently of the other plugins; `stremio_search_start` logs them as `fallback_queries`.
 - The probe window caps links per hoster, language and source, with an aggregate cap of twice `stremio.max_links_per_hoster` per hoster and language across sources: one site can no longer crowd out another site's links of the same hoster, and one hoster cannot fill the window through many sources.
 - A host that refuses `HEAD` but answers the `GET` fallback is remembered for five minutes: its later links skip `HEAD`. A failing `GET` clears the hint.
 - `SearchProgress` groups its results by plugin once per cache write instead of rescanning all results per finished plugin.
 - The Stremio stream response carries a `Server-Timing` header with the answer's duration (also on empty answers), exposed to browser clients with `X-Cache` and `X-Search-Complete`.
-- Tests: `test_stremio_queries.py`, `test_resolve_flow.py`, `test_hoster_resolution.py`, `test_stremio_stream_builder.py`, `test_link_validator.py`, `test_stremio_router.py`, `test_config_doc.py`.
+- Tests: `test_stremio_queries.py`, `test_plugin_search_runner.py`, `test_title_search.py`, `test_resolve_flow.py`, `test_hoster_resolution.py`, `test_stremio_stream_builder.py`, `test_link_validator.py`, `test_stremio_router.py`, `test_config_doc.py`.
 
 ### Fixed: Connection Failure of a Preferred GET
 

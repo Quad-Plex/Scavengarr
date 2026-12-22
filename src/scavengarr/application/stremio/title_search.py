@@ -326,7 +326,9 @@ class TitleSearch:
             if ref is None:
                 return
 
-            queries = build_lang_group_queries(title_infos, plugin_langs)
+            queries, fallback_queries = build_lang_group_queries(
+                title_infos, plugin_langs
+            )
             if not queries:
                 return
 
@@ -335,6 +337,7 @@ class TitleSearch:
                 imdb_id=request.imdb_id,
                 title=ref.title,
                 queries=queries,
+                fallback_queries=fallback_queries,
                 plugin_count=len(group_plugins),
                 languages=plugin_langs,
                 scored=scored,
@@ -367,6 +370,7 @@ class TitleSearch:
                 group_plugins,
                 queries,
                 category,
+                fallback_queries=fallback_queries,
                 season=request.season,
                 episode=request.episode,
                 episode_ref=episode_ref,
