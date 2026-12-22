@@ -348,6 +348,25 @@ class TestMissingYear:
         ref = TitleMatchInfo(title="Die Verurteilten", year=1994)
         assert score_title_match(_sr("Die Verurteilte 1994"), ref) >= 0.7
 
+    def test_und_names_the_ampersand(self) -> None:
+        """German sites write "und" for a title's "&": no added word."""
+        ref = TitleMatchInfo(title="Bibi & Tina", year=2014)
+        assert score_title_match(_sr("Bibi und Tina"), ref) == pytest.approx(1.0)
+        assert score_title_match(_sr("Bibi & Tina"), ref) == pytest.approx(1.0)
+
+    def test_und_names_the_ampersand_of_an_alt_title(self) -> None:
+        ref = TitleMatchInfo(title="The Riders", alt_titles=["Bibi &amp; Tina"])
+        assert score_title_match(_sr("Bibi und Tina"), ref) == pytest.approx(1.0)
+
+    def test_und_for_the_ampersand_is_not_its_sequel(self) -> None:
+        ref = TitleMatchInfo(title="Bibi & Tina", year=2014)
+        result = _sr("Bibi und Tina 2")
+        assert filter_by_title_match([result], ref).matching == []
+
+    def test_und_stays_an_added_word_without_an_ampersand(self) -> None:
+        ref = TitleMatchInfo(title="Bibi Tina", year=2014)
+        assert score_title_match(_sr("Bibi und Tina"), ref) == 0.0
+
 
 class TestFollowUpTitle:
     """A movie title that another title extends by a subtitle or a number

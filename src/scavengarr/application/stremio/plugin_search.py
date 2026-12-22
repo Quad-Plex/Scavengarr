@@ -25,6 +25,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import structlog
@@ -156,7 +157,7 @@ BrowserWarmupFn = Callable[[], Coroutine[Any, Any, tuple[Any, Any]]]
 # Receives one plugin's results (of one query) as soon as they are there
 OnResultsFn = Callable[[list[SearchResult]], Awaitable[None]]
 
-# Hears that a plugin's search for every query ended, whether it finished
+# Hears that a plugin's search for its last query ended, whether it finished
 # (its results are whole: not cut by a timeout, an error or a cancellation;
 # a plugin skipped on purpose (breaker, health check, mirror group) counts
 # as finished) and how many results the episode filter dropped in its runs
@@ -166,32 +167,69 @@ PluginDoneFn = Callable[[str, bool, int], Awaitable[None]]
 # results the episode filter dropped
 _PluginRun = tuple[list[SearchResult], bool, int]
 
+# Hears each run of a plugin's end, its standby's results included
+_RunDoneFn = Callable[[str, _PluginRun], Awaitable[None]]
+
+
+@dataclass
+class _PluginState:
+    """What a plugin's runs gave so far."""
+
+    pending: int
+    fallback_left: bool
+    finished: bool = True
+    found: bool = False
+    dropped: int = 0
+
 
 class _PluginEnds:
-    """Reports each plugin's end once, after its runs for every query.
+    """Reports each plugin's end once, after its last run.
+
+    A plugin whose runs for the usual queries all finished without a result
+    (none the episode filter dropped either) searches the fallback queries
+    first (*search_fallback*, whose *fallback_runs* runs report here too).
 
     A plugin skipped on purpose (health check, breaker, mirror group) is
     reported finished before the search: nothing of its is missing.
     """
 
-    def __init__(self, names: Iterable[str], runs: int, report: PluginDoneFn) -> None:
-        self._pending = dict.fromkeys(names, runs)
-        self._unfinished: set[str] = set()
-        self._dropped = dict.fromkeys(names, 0)
+    def __init__(
+        self,
+        names: Iterable[str],
+        runs: int,
+        report: PluginDoneFn | None,
+        *,
+        fallback_runs: int,
+        search_fallback: Callable[[str], Awaitable[None]],
+    ) -> None:
+        self._states = {name: _PluginState(runs, fallback_runs > 0) for name in names}
         self._report = report
+        self._fallback_runs = fallback_runs
+        self._search_fallback = search_fallback
 
     async def skipped(self, names: Iterable[str]) -> None:
+        if self._report is None:
+            return
         for name in names:
             await self._report(name, True, 0)
 
-    async def __call__(self, name: str, finished: bool, dropped: int) -> None:
+    async def __call__(self, name: str, run: _PluginRun) -> None:
         """One query's run of *name* ended; the last one reports the plugin."""
-        if not finished:
-            self._unfinished.add(name)
-        self._dropped[name] += dropped
-        self._pending[name] -= 1
-        if self._pending[name] == 0:
-            await self._report(name, name not in self._unfinished, self._dropped[name])
+        results, finished, dropped = run
+        state = self._states[name]
+        state.pending -= 1
+        state.finished = state.finished and finished
+        state.found = state.found or bool(results)
+        state.dropped += dropped
+        if state.pending != 0:
+            return
+        nothing = state.finished and not state.found and not state.dropped
+        if state.fallback_left and nothing:
+            state.fallback_left = False
+            state.pending = self._fallback_runs
+            await self._search_fallback(name)
+        elif self._report is not None:
+            await self._report(name, state.finished, state.dropped)
 
 
 class PluginSearchRunner:
@@ -245,6 +283,7 @@ class PluginSearchRunner:
         queries: list[str],
         category: int | None = None,
         *,
+        fallback_queries: Sequence[str] = (),
         season: int | None = None,
         episode: int | None = None,
         episode_ref: EpisodeRef | None = None,
@@ -280,8 +319,13 @@ class PluginSearchRunner:
         (``time.monotonic()`` value) only labels the plugins that return
         after it (telemetry outcome ``late``). *on_results* gets each
         plugin's new results of each query as soon as they are there;
-        *on_plugin_done* hears of each plugin once its search for every
-        query ended (of a skipped one at once).
+        *on_plugin_done* hears of each plugin once its last run ended (of a
+        skipped one at once).
+
+        *fallback_queries* are a second step per plugin: one whose runs for
+        *queries* all finished without a result (its standby's count as its
+        own, and so do those the episode filter dropped) searches them right
+        then, whatever the other plugins do.
 
         Plugins whose site failed the periodic health check are skipped
         (before a mirror group picks its member). *episode_ref* (the
@@ -293,10 +337,18 @@ class PluginSearchRunner:
         plugin_names, standbys = self._one_per_mirror_group(
             plugin_names, category, scores
         )
-        ends = None
-        if on_plugin_done is not None:
-            ends = _PluginEnds(plugin_names, len(queries), on_plugin_done)
-            await ends.skipped(name for name in asked if name not in plugin_names)
+
+        async def _search_fallback(name: str) -> None:
+            await _search([name], fallback_queries)
+
+        ends = _PluginEnds(
+            plugin_names,
+            len(queries),
+            on_plugin_done,
+            fallback_runs=len(fallback_queries),
+            search_fallback=_search_fallback,
+        )
+        await ends.skipped(name for name in asked if name not in plugin_names)
 
         # --- Fire-and-forget pre-warm for shared Playwright browser ---
         if self._browser_warmup_fn is not None:
@@ -322,25 +374,28 @@ class PluginSearchRunner:
             if new and on_results is not None:
                 await on_results(new)
 
-        await asyncio.gather(
-            *(
-                self.search_plugins(
-                    plugin_names,
-                    q,
-                    category,
-                    season=season,
-                    episode=episode,
-                    episode_ref=episode_ref,
-                    external_ids=external_ids,
-                    budget=budget,
-                    budget_ends=budget_ends,
-                    on_results=_hand_on,
-                    standbys=standbys,
-                    on_plugin_done=ends,
+        async def _search(names: list[str], group: Sequence[str]) -> None:
+            await asyncio.gather(
+                *(
+                    self.search_plugins(
+                        names,
+                        q,
+                        category,
+                        season=season,
+                        episode=episode,
+                        episode_ref=episode_ref,
+                        external_ids=external_ids,
+                        budget=budget,
+                        budget_ends=budget_ends,
+                        on_results=_hand_on,
+                        standbys=standbys,
+                        on_run_done=ends,
+                    )
+                    for q in group
                 )
-                for q in queries
             )
-        )
+
+        await _search(plugin_names, queries)
         return found
 
     def _reachable(self, plugin_names: list[str]) -> list[str]:
@@ -447,16 +502,16 @@ class PluginSearchRunner:
         budget_ends: float | None = None,
         on_results: OnResultsFn | None = None,
         standbys: Mapping[str, str] | None = None,
-        on_plugin_done: PluginDoneFn | None = None,
+        on_run_done: _RunDoneFn | None = None,
     ) -> list[SearchResult]:
         """Search all plugins in parallel with bounded concurrency.
 
         Uses the global concurrency pool's fair-share budget to manage
         httpx and Playwright slot allocation across requests. Each
         plugin's results go to *on_results* once it has given its slot back,
-        then *on_plugin_done* hears whether it finished (a standby's own
-        outcome does not count) and how many results the episode filter
-        dropped in its runs (the standby's included). A plugin that gives
+        then *on_run_done* hears its results, whether it finished (a
+        standby's own outcome does not count) and how many results the
+        episode filter dropped (the standby's included). A plugin that gives
         nothing (no hits, error, timeout) hands the query to its standby in
         *standbys* (a mirror of its database). The standby is the extra run
         for this answer: it gets the time left of *budget_ends* (skipped once
@@ -515,8 +570,8 @@ class PluginSearchRunner:
                 self._mirror_misses.discard(_breaker_key(name, category))
             if results and on_results is not None:
                 await on_results(results)
-            if on_plugin_done is not None:
-                await on_plugin_done(name, finished, dropped)
+            if on_run_done is not None:
+                await on_run_done(name, (results, finished, dropped))
             return results
 
         tasks = [_search_one(name) for name in plugin_names]
