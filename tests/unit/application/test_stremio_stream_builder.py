@@ -94,6 +94,25 @@ class TestFormatStream:
             "Iron.Man.2008.1080p.WEB-DL\nGerman Dub · 1.5 GB\nVOE · hdfilme"
         )
 
+    def test_description_with_audio_layout(self) -> None:
+        ranked = RankedStream(
+            url="https://multiup.io/download/x/movie.mkv",
+            hoster="multiup",
+            quality=StreamQuality.HD_1080P,
+            language=self._DE,
+            audio="5.1",
+            size="1.5 GB",
+            release_name="Movie.2026.German.DL.1080p",
+            title="Movie",
+            source_plugin="scnlog_stream",
+        )
+        result = format_stream(ranked)
+        assert result.description == (
+            "Movie.2026.German.DL.1080p\n"
+            "German Dub · 5.1 · 1.5 GB\n"
+            "MULTIUP · scnlog_stream"
+        )
+
     def test_source_title_without_release_name(self) -> None:
         # The site's own title shows a wrong match; the reference title hides it
         ranked = RankedStream(

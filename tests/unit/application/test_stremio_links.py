@@ -353,7 +353,7 @@ class TestPinned:
 
 
 class TestAfterRefusal:
-    @pytest.mark.parametrize("status", [403, 404, 410])
+    @pytest.mark.parametrize("status", [401, 403, 404, 410])
     async def test_resolves_past_the_resolver_cache(self, status: int) -> None:
         """The CDN refused the stored stream: an expired token."""
         registry = _Registry(ResolvedStream(video_url=_NEW))

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from urllib.parse import urljoin, urlparse
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
@@ -42,6 +43,16 @@ from scavengarr.infrastructure.plugins.relevance import (
 _DOMAINS = ["megakino1.biz", "megakino1.ws", "megakino1.net", "megakino.me"]
 _RESULTS_PER_PAGE = 20
 _MAX_PAGES = 50  # 1000 / 20
+# The yg_token cookie lives 15 minutes; refresh it well before that.
+_TOKEN_TTL_S = 600.0
+# The token challenge is a tiny script page; a normal detail page is tens of KB.
+_TOKEN_CHALLENGE_MAX_CHARS = 4096
+
+
+def _token_challenge(html: str) -> bool:
+    """Whether *html* is the small JS page that asks for the yg_token cookie."""
+    return len(html) < _TOKEN_CHALLENGE_MAX_CHARS and "/index.php?yg=token" in html
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -425,21 +436,63 @@ class MegakinoPlugin(HttpxPluginBase):
     name = "megakino"
     provides = "stream"
     _domains = _DOMAINS
-    _token_acquired = False
 
-    async def _ensure_token(self) -> None:
+    def __init__(self) -> None:
+        super().__init__()
+        self._token_expires_at = 0.0
+        self._token_generation = 0
+        self._token_lock = asyncio.Lock()
+
+    def _token_fresh(self) -> bool:
+        """Whether the current yg_token cookie is still valid."""
+        return time.monotonic() < self._token_expires_at
+
+    async def _ensure_token(
+        self,
+        *,
+        force: bool = False,
+        seen_generation: int | None = None,
+    ) -> bool:
         """Acquire the yg_token cookie required for detail page access.
 
         The site returns a JS challenge on first GET unless the
         ``yg_token`` cookie is present.  Fetching ``/index.php?yg=token``
-        sets this cookie via a 204 response.
+        sets this cookie via a 204 response.  The cookie expires after 15
+        minutes, so refresh it after ten minutes (or when a detail page
+        answers the challenge again) instead of caching it for the process
+        lifetime.
+
+        Concurrent callers share one refresh under a lock. *seen_generation*
+        lets a challenge retry reuse a token another task refreshed after the
+        challenged page was requested. Returns whether a valid token is held.
         """
-        if self._token_acquired:
-            return
-        resp = await self._safe_fetch(
-            f"{self.base_url}/index.php?yg=token", context="token"
-        )
-        self._token_acquired = resp is not None
+        if not force and self._token_fresh():
+            return True
+        async with self._token_lock:
+            if not force and self._token_fresh():
+                return True
+            if (
+                force
+                and seen_generation is not None
+                and self._token_generation != seen_generation
+                and self._token_fresh()
+            ):
+                return True
+            resp = await self._safe_fetch(
+                f"{self.base_url}/index.php?yg=token", context="token"
+            )
+            if resp is None:
+                self._token_expires_at = 0.0
+                return False
+            self._token_expires_at = time.monotonic() + _TOKEN_TTL_S
+            self._token_generation += 1
+            return True
+
+    async def cleanup(self) -> None:
+        """Forget the token with the client whose cookie jar held it."""
+        await super().cleanup()
+        self._token_expires_at = 0.0
+        self._token_generation = 0
 
     async def _search_page(
         self,
@@ -520,7 +573,13 @@ class MegakinoPlugin(HttpxPluginBase):
     ) -> SearchResult | None:
         """Scrape a detail page for stream links and metadata."""
         detail_url = str(result["url"])
+        generation = self._token_generation
         html = await self._fetch_text(detail_url, context="detail")
+        if html is not None and _token_challenge(html):
+            self._log.info("megakino_token_refresh", url=detail_url)
+            if not await self._ensure_token(force=True, seen_generation=generation):
+                return None
+            html = await self._fetch_text(detail_url, context="detail")
         if html is None:
             return None
 
@@ -620,7 +679,8 @@ class MegakinoPlugin(HttpxPluginBase):
             return []
 
         # Token is required for detail page GET requests (JS challenge).
-        await self._ensure_token()
+        if not await self._ensure_token():
+            return []
 
         # Scrape detail pages with bounded concurrency
         sem = self._new_semaphore()
