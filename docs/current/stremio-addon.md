@@ -6,7 +6,7 @@
 
 ## Purpose
 
-The Stremio addon answers a Stremio player's request for the streams of a movie or an episode with the links Scavengarr's plugins find, resolved by its hoster resolvers and ranked.
+The Stremio addon answers a Stremio player's request for the streams of a movie or an episode with the links Scavengarr's plugins find, resolved by its hoster resolvers and ranked; a play link resolves only when it plays ([Play links](#play-links)).
 It also serves two catalogs, plays its streams through `/play` and its proxies, and reports its health.
 This document describes the endpoints, how a request turns into streams (titles, matching, the search cache, ranking) and how a stream plays.
 The request's sequence in full is in [the architecture](architecture.md#the-stremio-stream-request), and the plugins' slots and timeouts are in [the Stremio search timing](architecture.md#the-stremio-search-timing).
@@ -55,7 +55,7 @@ It names an episode as `tt1234567:1:5` or `tmdb:12345:1:5` (season 1, episode 5)
 4. The episode reference is built for the plugins that locate episodes ([The episode reference](#the-episode-reference)).
 5. `TitleSearch` (`title_search.py`) answers from the search cache, joins the search running for the title or starts one ([The search cache](#the-search-cache)).
 6. The plugins search (`plugin_search.py`), and each plugin's results pass the episode filter and the title match as they arrive ([Episode filter](#episode-filter), [Title matching](#title-matching)).
-7. Each hoster's best link resolves while the results arrive (`resolution.py`, [Resolution](#resolution)).
+7. Each hoster's best link resolves while the results arrive (`resolution.py`, [Resolution](#resolution)); a play link resolves only when its stream plays ([Play links](#play-links)).
 8. The answered streams are ranked and formatted, and each gets a stored stream link (`answer.py`, `stream_builder.py`, [Ranking](#ranking), [Stream links](#stream-links)).
 
 The answer carries the response headers `X-Cache` and `X-Search-Complete` ([The search cache](#the-search-cache)).
@@ -288,6 +288,7 @@ With `stremio.verify_hls_segment` an HLS stream of StreamUp must also answer its
 Each hoster and language thus contributes its best working stream (`hoster_key()`: dub and sub on one hoster are different content), and a hoster whose best link is dead still contributes its next one.
 A link whose redirect leaves a shortener for another hoster takes that hoster's resolver name (the registry's), and the measured answer keeps one playable stream per hoster, language and episode: the shortener and the hoster it lands on do not answer twice. A link with no resolver that a content-type probe resolves keeps its site's label, so two shorteners that land on the same direct file are not merged.
 A stream whose link does not resolve, only echoes the embed page, lies beyond `stremio.max_probe_count` or is cancelled at the answer is left out.
+A play link ([Play links](#play-links)) takes no part in any of this: it enters neither the probe window nor the per-hoster cap, resolves neither here nor in the background, and a search whose results hold only play links starts no background run.
 `ResolveFlow` decides when the answer is due, by the answer rule of [the architecture](architecture.md#the-stremio-stream-request).
 Plugin pages behind Cloudflare and hoster captures share the stealth browser's pages ([Browser and challenges](browser-and-challenges.md#the-page-gate)).
 
@@ -354,7 +355,7 @@ Each stream carries:
 
 - `name`: `Scavengarr` and the quality on a second line (`4K`, `1080p`, `720p`, `SD`, `TS`, `CAM`), none for an unknown or guessed quality.
 - `description`: one short line per fact, since Stremio cuts long lines.
-- `url`: `/api/v1/stremio/play/{stream_id}` for a file, `/api/v1/stremio/proxy/{stream_id}/scavengarr.m3u8` for an HLS stream, `/api/v1/stremio/proxy/{stream_id}/file` for an address-bound or idle-reset file.
+- `url`: `/api/v1/stremio/play/{stream_id}` for a file, `/api/v1/stremio/proxy/{stream_id}/scavengarr.m3u8` for an HLS stream, `/api/v1/stremio/proxy/{stream_id}/file` for an address-bound or idle-reset file; a play link's form comes from its hoster ([Play links](#play-links)).
 - `behaviorHints`: `bingeGroup` on every stream, `filename` when the site gives a release name, `notWebReady: true`, and `proxyHeaders` for a file played through `/play`.
 
 The description's lines are the site's own title (the release name, else the site's title, else the reference title with the year), then `language · audio layout · bitrate · size` (each optional part omitted when unknown; audio layout such as `5.1` comes from the plugin's `audio_layout`), then `HOSTER · plugin`.
@@ -373,7 +374,7 @@ A proxied stream carries `notWebReady: true` and no `proxyHeaders`, since the pr
 
 ### Stream links
 
-Every answered stream points at Scavengarr and gets a `CachedStreamLink` (`domain/entities/stremio.py`): the hoster URL, the resolved video URL with its headers, whether it is HLS, address-bound or idle-reset, and `resolved_at`.
+Every answered stream points at Scavengarr and gets a `CachedStreamLink` (`domain/entities/stremio.py`): the hoster URL, the resolved video URL with its headers, whether it is HLS, address-bound or idle-reset, and `resolved_at`; a play link also its plugin (`play_plugin`) and the hoster URL found at play time (`target_url`).
 The links are stored through `StreamLinkRepository` (`domain/ports/stream_link_repository.py`).
 The stream can thus resolve again when Stremio plays the kept stream object later: autoplay plays the next episode's stream about an hour after it was fetched, and "Continue Watching" days later.
 The link's id comes from the hoster URL (`stream_link_id()`): one link per stream, refreshed by every answer that has it and kept for `stremio.stream_link_ttl_seconds`.
@@ -384,7 +385,7 @@ A save that still raises (another repository) logs `stremio_stream_link_save_fai
 
 ### Play
 
-`/play/{stream_id}` is the URL of every resolved file that is neither address-bound nor idle-reset, and of every stream without a resolver (`StremioLinks` in `application/use_cases/stremio_links.py`):
+`/play/{stream_id}` is the URL of every resolved file that is neither address-bound nor idle-reset, of every stream without a resolver and of a play link of a file hoster ([Play links](#play-links); `StremioLinks` in `application/use_cases/stremio_links.py`):
 
 1. It looks up the stored link, and answers 404 when it is missing.
 2. It takes the stored video URL while it is fresh (resolved less than an hour ago), else it resolves the hoster URL again; concurrent requests for one link share one resolution, and the new video URL is saved.
@@ -395,6 +396,25 @@ A save that still raises (another repository) logs `stremio_stream_link_save_fai
 A hoster whose CDN binds the video URL to headers the player sends itself (a `ClientBoundResolverPort`) resolves again for a player whose bound headers differ from the stored link's.
 The player's link is kept apart from the stored one (`<stream id>-<digest of the headers>`, fresh for an hour), its requests share one resolution, and a failed one falls back to the stored link.
 A resolution at play time gets the stealth browser's next page and waits for one until shortly before it is due (`_PLAY_DUE_S`).
+
+### Play links
+
+A plugin that implements `PlayResolvingPlugin` ([Plugins](plugins.md#the-plugin-contract)) lists links whose hoster URL it names only when the stream plays (`resolve: play`; sto, [Link-outs and the sto gate](plugins.md#link-outs-and-the-sto-gate)).
+The stream converter marks their streams with the plugin (`RankedStream.play_plugin`) and takes their hoster from the link's label alone, since the link names the plugin's site; a play link of a hoster without a resolver is dropped, since it can never play.
+The answer lists play streams without a request to the site and without a check: they enter neither the probe window, the per-hoster cap, the resolver nor a background run, so they carry no measured quality, bitrate or size.
+They are ranked by score with the checked streams; at an equal score a checked stream comes first.
+Without a link repository (no base URL) an answer leaves them out, since they need their stored links to play.
+
+Since the video's form is not known when the list goes out, the URL is guessed from the hoster, each with `notWebReady: true`: `/api/v1/stremio/play/{stream_id}` for the file hosters vidoza, doodstream, streamtape and vinovo (`PLAY_FILE_HOSTERS` in `stream_builder.py`), `/api/v1/stremio/proxy/{stream_id}/scavengarr.m3u8` for the others.
+A wrong guess is redirected: `/play` sends an HLS result to the playlist path (`stremio_play_to_playlist`), and the playlist path sends a file to `/api/v1/stremio/proxy/{stream_id}/file`.
+A play link's file always plays through the file proxy (`_proxied_file()`).
+
+At play time `StremioLinks` asks the plugin for the hoster URL (`play_resolve`, wired in `interfaces/composition.py`) and saves it at once as the link's `target_url`, also when the hoster then gives no video.
+Later resolutions, a stale video and a refresh after a refused URL use the stored `target_url`, so they request nothing from the site.
+A new answer with the same stream keeps its stored `target_url` and video.
+A failed `play_resolve` is remembered for 30 s per stream id (at most 1024 ids), so a player that retries at once does not ask the site again; an exception of the plugin counts as a failure and logs `stremio_link_play_resolve_error`, a missing hoster URL `stremio_link_play_resolve_failed`.
+A play link never resolves for the player's own headers (no `resolve_for_client`).
+A play link that gives no video answers 502 with "this stream gives no video now: select another stream"; the other links keep their messages.
 
 ### HLS proxy
 
@@ -495,6 +515,7 @@ A request logs `stremio_search_cache_hit`, `stremio_search_cache_stored`, `strem
 Each answered stream logs `stremio_stream_item` (`imdb_id`, `req_season`, `req_episode`, `plugin`, `hoster`, `link_label` cut to 40 characters, `label_season` and `label_episode` parsed from the label, `stream_id`; no URL): the line names the plugin and the label of a stream of the wrong season.
 The proxy logs the CDN's first answer of a stream once per stream id and kind (`ProxyWatch` in `infrastructure/stremio/hls_proxy.py`, the last 512 stream ids remembered): `hls_proxy_first_answer` for the `master`, a `playlist` and a `segment`, `file_proxy_first_answer` for a `file`, each with `stream_id`, `hoster`, `kind`, `cdn_host` (the host, no path or query), `status` (`null` for a segment fetched ahead or a playlist from the cache), the CDN's `content_type`, `content_length` (`null` without one) and `first_bytes_hex`, the first 8 bytes the proxy read (no extra fetch). A player that stops before a segment's or a file's body ends logs `proxy_client_abort` (`stream_id`, `hoster`, `kind`, `bytes_sent`, `expected_bytes` or `null`, `seconds_since_first`: since this request's first answer); a body that ends normally logs none, and a playlist, sent in one piece from memory, logs none. HEAD requests log neither. The lines show what the player got when it reports an unsupported source; the proxy's answers are unchanged.
 `/play`'s redirect `stremio_play_resolved` names the `hoster` and the `media_kind` read from the link: `hls`, `file` (a video file's extension) or `other`.
+A play link logs `stremio_link_play_resolve_failed` or `stremio_link_play_resolve_error` when its plugin gives no hoster URL, `stremio_play_to_playlist` when `/play` sends it to the playlist path and `stremio_play_plugin_missing` when its plugin is not loaded; the sto plugin logs `sto_play_link_missing`, `sto_play_link_gated` and `sto_play_link_foreign` ([Plugins](plugins.md#link-outs-and-the-sto-gate)).
 The episode filter logs `episode_filter_seasonless_pass` (`season`, `episode`, `label` cut to 40 characters) when it keeps a link for a season after the first only because the link's label names no season (`Folge 3`); the filter itself is unchanged.
 A completion search logs `stremio_search_completion` with its plugins and its outcome.
 The anime ids log `anime_id_translated`, `anime_kitsu_number`, `anime_id_lookup_failed`, `anime_id_addon_failed`, `anime_id_lists_failed` and `anime_id_lists_loaded`.

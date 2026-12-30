@@ -30,7 +30,7 @@ Entities, value objects and the plugin contract:
 | `domain/entities/crawljob.py` | The frozen CrawlJob entity with its expiry and its `.crawljob` format. | `CrawlJob`, `BooleanStatus`, `Priority`, `CrawlJobResolveError` |
 | `domain/entities/stremio.py` | The Stremio types, the catalog's record of a series and the partial-title rule. | `StremioStreamRequest`, `StremioStream`, `StremioMetaPreview`, `RankedStream`, `StreamQuality`, `StreamLanguage`, `TitleMatchInfo`, `TitleMatches`, `SeriesMeta`, `EpisodeMeta`, `EpisodeRef`, `CachedStreamLink`, `ResolvedStream`, `is_partial_title` |
 | `domain/entities/scoring.py` | The plugin scoring types. | `ProbeResult`, `EwmaState`, `PluginScoreSnapshot` |
-| `domain/plugins/base.py` | The plugin contract and its optional capabilities. | `SearchResult`, `PluginProtocol`, `PluginProvides`, `GrabResolvingPlugin`, `locates_episodes`, `result_key`, `PluginUnreachableError` |
+| `domain/plugins/base.py` | The plugin contract and its optional capabilities. | `SearchResult`, `PluginProtocol`, `PluginProvides`, `GrabResolvingPlugin`, `PlayResolvingPlugin`, `locates_episodes`, `result_key`, `PluginUnreachableError` |
 | `domain/plugins/exceptions.py` | The plugin errors. | `PluginError`, `PluginLoadError`, `PluginNotFoundError` |
 
 The ports, all `Protocol` classes:

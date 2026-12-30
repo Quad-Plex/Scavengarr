@@ -19,6 +19,7 @@ from scavengarr.application.use_cases.stremio_catalog import StremioCatalogUseCa
 from scavengarr.application.use_cases.stremio_links import StremioLinks
 from scavengarr.application.use_cases.stremio_stream import StremioStreamUseCase
 from scavengarr.domain.entities.crawljob import Priority
+from scavengarr.domain.plugins.base import PlayResolvingPlugin
 from scavengarr.domain.ports.browser_fetcher import BrowserFetcherPort
 from scavengarr.domain.ports.cache import CachePort
 from scavengarr.domain.ports.hoster_resolver import HosterResolverPort
@@ -482,6 +483,17 @@ def _inject_shared_browser_pool(
                 plugin.set_shared_pool(pool)
 
 
+async def _play_resolve(
+    plugins: PluginRegistry, plugin_name: str, url: str
+) -> str | None:
+    """The hoster URL of *plugin_name*'s play link *url* (``StremioLinks``)."""
+    plugin = plugins.get(plugin_name)
+    if not isinstance(plugin, PlayResolvingPlugin):
+        log.warning("stremio_play_plugin_missing", plugin=plugin_name)
+        return None
+    return await plugin.resolve_at_play(url)
+
+
 def _mirror_groups(plugins: PluginRegistry) -> dict[str, str]:
     """Plugin name -> ``mirror_group`` of the plugins that declare one."""
     groups: dict[str, str] = {}
@@ -732,7 +744,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     # /play and the HLS proxy resolve a stale or refused link again
     state.stremio_links = StremioLinks(
-        repo=state.stream_link_repo, resolver=state.hoster_resolver_registry
+        repo=state.stream_link_repo,
+        resolver=state.hoster_resolver_registry,
+        play_resolve=partial(_play_resolve, state.plugins),
     )
     # The HLS proxy fetches the next segments ahead of the player
     state.hls_read_ahead = SegmentReadAhead(telemetry=state.telemetry)

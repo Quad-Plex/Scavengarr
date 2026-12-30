@@ -49,6 +49,19 @@ RankFn = Callable[[list[SearchResult], dict[str, str]], Awaitable[list[RankedStr
 _BACKGROUND_RUNS = 1
 
 
+def _has_checked_links(result: SearchResult) -> bool:
+    """Whether *result* has a link to check (no play link alone)."""
+    links = result.download_links
+    if not links:
+        return bool(result.download_link)
+    return any(link.get("resolve") != "play" for link in links)
+
+
+def _has_play_links(result: SearchResult) -> bool:
+    """Whether *result* has a play link."""
+    return any(link.get("resolve") == "play" for link in result.download_links or [])
+
+
 class HosterResolution:
     """The resolutions of one request's ranked streams.
 
@@ -279,7 +292,7 @@ class ResolveFlow:
         config: ResolveConfig,
         spawn: Callable[[Coroutine[Any, Any, None]], asyncio.Task[None]],
     ) -> None:
-        self._rank = rank
+        self._rank_all = rank
         self._cached_resolution_fn = cached_resolution_fn
         self._telemetry = telemetry
         self._max_probe_count = config.max_probe_count
@@ -361,6 +374,14 @@ class ResolveFlow:
             self.resolve_in_background(key, progress, plugin_languages, resolve_fn)
         return window, resolved
 
+    async def _rank(
+        self, results: list[SearchResult], plugin_languages: dict[str, str]
+    ) -> list[RankedStream]:
+        """The ranked streams to check: a play stream
+        (``RankedStream.play_plugin``) resolves only when it plays."""
+        ranked = await self._rank_all(results, plugin_languages)
+        return [stream for stream in ranked if not stream.play_plugin]
+
     def resolve_in_background(
         self,
         key: str,
@@ -377,6 +398,13 @@ class ResolveFlow:
         cached answers (all alike) wait once. Returns whether a run started
         now.
         """
+        results = progress.results
+        if (
+            progress.done
+            and any(map(_has_play_links, results))
+            and not any(map(_has_checked_links, results))
+        ):
+            return False
         if key in self._background_resolutions:
             queue = self._next_runs.setdefault(key, [])
             if progress.done:

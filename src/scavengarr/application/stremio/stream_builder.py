@@ -31,6 +31,9 @@ HLS_MASTER = "scavengarr.m3u8"
 # and of a file whose CDN resets idle connections (``idle_reset``): a
 # byte-range pass-through of the current video URL
 FILE_NAME = "file"
+# Hosters whose play links get ``/play/`` (a file is likely); the others get
+# the playlist path. ``/play/`` and the playlist path redirect a wrong guess
+PLAY_FILE_HOSTERS = frozenset({"vidoza", "doodstream", "streamtape", "vinovo"})
 
 _QUALITY_LABELS: dict[StreamQuality, str] = {
     StreamQuality.UHD_4K: "4K",
@@ -427,6 +430,7 @@ def build_cache_link(
         hoster_url=ranked.url,
         title=ranked.title,
         hoster=ranked.hoster,
+        play_plugin=ranked.play_plugin,
     )
     return link if resolved is None else with_resolution(link, resolved)
 
@@ -445,6 +449,22 @@ def with_resolution(
         idle_reset=resolved.idle_reset,
         # A resolution from the registry's cache can be an hour old
         resolved_at=resolved.resolved_at or time.time(),
+    )
+
+
+def build_play_stream(
+    stream: StremioStream, hoster: str, sid: str, base_url: str
+) -> StremioStream:
+    """A play link's stream (``RankedStream.play_plugin``): resolved only when
+    it plays, so its URL form is guessed from the *hoster*."""
+    if hoster in PLAY_FILE_HOSTERS:
+        url = f"{base_url}/api/v1/stremio/play/{sid}"
+    else:
+        url = f"{base_url}/api/v1/stremio/proxy/{sid}/{HLS_MASTER}"
+    return replace(
+        stream,
+        url=url,
+        behavior_hints={**(stream.behavior_hints or {}), "notWebReady": True},
     )
 
 

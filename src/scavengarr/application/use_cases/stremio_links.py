@@ -13,7 +13,8 @@ import asyncio
 import hashlib
 import json
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -40,6 +41,15 @@ _REFUSED = frozenset({401, 403, 404, 410})
 # A resolution at play time gets the stealth browser's next page; it waits
 # for one until shortly before this
 _PLAY_DUE_S = 15.0
+
+# A play link whose plugin gave no hoster URL is not asked again for this
+# long (a player retries at once); at most this many are remembered
+_PLAY_FAILED_S = 30.0
+_PLAY_FAILED_MAX = 1024
+
+# The hoster URL of a play link (``CachedStreamLink.play_plugin``): the
+# plugin's name and the link
+PlayResolveFn = Callable[[str, str], Awaitable[str | None]]
 
 
 class _Resolver(Protocol):
@@ -81,10 +91,18 @@ class StremioLinks:
     requests (a HEAD from the streaming server, GETs from the players).
     """
 
-    def __init__(self, *, repo: StreamLinkRepository, resolver: _Resolver) -> None:
+    def __init__(
+        self,
+        *,
+        repo: StreamLinkRepository,
+        resolver: _Resolver,
+        play_resolve: PlayResolveFn | None = None,
+    ) -> None:
         self._repo = repo
         self._resolver = resolver
+        self._play_resolve = play_resolve
         self._running: dict[str, asyncio.Task[CachedStreamLink | None]] = {}
+        self._play_failed: OrderedDict[str, float] = OrderedDict()
 
     async def get(self, stream_id: str) -> CachedStreamLink | None:
         """The stored link, as it is."""
@@ -106,7 +124,7 @@ class StremioLinks:
         own for a player that sends other values than *link* was resolved
         with; the stored link stays the fallback.
         """
-        if player is not None:
+        if player is not None and not link.play_plugin:
             own = await self._for_player(link, player)
             if own is not None:
                 return own
@@ -249,13 +267,56 @@ class StremioLinks:
             )
         return fresh
 
+    async def _with_target(self, link: CachedStreamLink) -> CachedStreamLink | None:
+        """*link* with the hoster URL its plugin gives at play time, saved at
+        once: later resolutions use it, also when the hoster fails now."""
+        failed_at = self._play_failed.get(link.stream_id)
+        if failed_at is not None and time.monotonic() - failed_at < _PLAY_FAILED_S:
+            return None
+        target: str | None = None
+        if self._play_resolve is not None:
+            try:
+                target = await self._play_resolve(link.play_plugin, link.hoster_url)
+            except Exception:
+                log.warning(
+                    "stremio_link_play_resolve_error",
+                    stream_id=link.stream_id,
+                    plugin=link.play_plugin,
+                    exc_info=True,
+                )
+        if not target:
+            self._play_failed[link.stream_id] = time.monotonic()
+            self._play_failed.move_to_end(link.stream_id)
+            while len(self._play_failed) > _PLAY_FAILED_MAX:
+                self._play_failed.popitem(last=False)
+            log.warning(
+                "stremio_link_play_resolve_failed",
+                stream_id=link.stream_id,
+                plugin=link.play_plugin,
+                hoster=link.hoster,
+            )
+            return None
+        self._play_failed.pop(link.stream_id, None)
+        targeted = replace(link, target_url=target)
+        try:
+            await self._repo.save(targeted)
+        except Exception:
+            log.warning(
+                "stremio_link_save_failed", stream_id=link.stream_id, exc_info=True
+            )
+        return targeted
+
     async def _resolve(
         self, link: CachedStreamLink, *, refresh: bool
     ) -> CachedStreamLink | None:
-        resolved = await self._resolver.resolve(
-            link.hoster_url, link.hoster, refresh=refresh
-        )
-        if resolved is None or not is_direct_video_url(resolved, link.hoster_url):
+        if link.play_plugin and not link.target_url:
+            targeted = await self._with_target(link)
+            if targeted is None:
+                return None
+            link = targeted
+        url = link.target_url or link.hoster_url
+        resolved = await self._resolver.resolve(url, link.hoster, refresh=refresh)
+        if resolved is None or not is_direct_video_url(resolved, url):
             log.warning(
                 "stremio_link_resolve_failed",
                 stream_id=link.stream_id,

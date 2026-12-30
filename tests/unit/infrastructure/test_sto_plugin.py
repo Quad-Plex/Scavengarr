@@ -718,6 +718,27 @@ def _gate_fetcher(result: ClickThrough | None) -> AsyncMock:
     return fetcher
 
 
+# The play links of _EPISODE_HTML's buttons (StoPlugin._play_link)
+_PLAY_LINKS = tuple(
+    _StoPlugin._play_link(
+        _EPISODE_URL, {"link_id": link_id, "provider": provider, "language": lang}
+    )
+    for link_id, provider, lang in (
+        ("1001", "VOE", "Deutsch"),
+        ("1002", "Vidoza", "Deutsch"),
+        ("1003", "VOE", "Englisch"),
+    )
+)
+
+
+def _play_plugin(client: httpx.AsyncClient) -> Any:
+    plugin: Any = _make_plugin()
+    plugin._client = client
+    plugin.base_url = "https://s.to"
+    plugin._domain_verified = True
+    return plugin
+
+
 _PASSED = ClickThrough(
     url="https://voe.sx/e/abc123", cookies={"laravel_session": "passed"}
 )
@@ -733,10 +754,7 @@ class TestLinkOutGate:
         _StoPlugin.set_browser_fetcher(None)
 
     async def _plugin(self, client: httpx.AsyncClient) -> object:
-        plugin = _make_plugin()
-        plugin._client = client
-        plugin.base_url = "https://s.to"
-        return plugin
+        return _play_plugin(client)
 
     @respx.mock
     async def test_passes_gate_once_and_reads_the_page_again(self) -> None:
@@ -746,7 +764,7 @@ class TestLinkOutGate:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            links = await plugin._episode_links(_EPISODE_URL)
+            links = [{"link": await plugin.resolve_at_play(url)} for url in _PLAY_LINKS]
 
         assert [link["link"] for link in links] == [
             "https://voe.sx/e/abc123",
@@ -764,7 +782,7 @@ class TestLinkOutGate:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            links = await plugin._episode_links(_EPISODE_URL)
+            links = [{"link": await plugin.resolve_at_play(_PLAY_LINKS[0])}]
 
         assert links[0]["link"] == "https://voe.sx/e/abc123"
         fetcher.click_through.assert_not_awaited()
@@ -777,11 +795,11 @@ class TestLinkOutGate:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            first = await plugin._episode_links(_EPISODE_URL)
-            await plugin._episode_links(_EPISODE_URL)
+            first = await plugin.resolve_at_play(_PLAY_LINKS[0])
+            await plugin.resolve_at_play(_PLAY_LINKS[0])
 
-        # Unresolved link-outs stay (JDownloader can still follow them)
-        assert first[0]["link"].startswith("https://s.to/r?t=")
+        # A gated link-out gives no hoster URL
+        assert first is None
         fetcher.click_through.assert_awaited_once()
 
     @respx.mock
@@ -803,13 +821,13 @@ class TestLinkOutGate:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            search = asyncio.create_task(plugin._episode_links(_EPISODE_URL))
+            search = asyncio.create_task(plugin.resolve_at_play(_PLAY_LINKS[0]))
             await started.wait()
             search.cancel()
             release.set()
             assert await plugin._gate_task is True
 
-            links = await plugin._episode_links(_EPISODE_URL)
+            links = [{"link": await plugin.resolve_at_play(_PLAY_LINKS[0])}]
 
         assert links[0]["link"] == "https://voe.sx/e/abc123"
         fetcher.click_through.assert_awaited_once()
@@ -1018,10 +1036,10 @@ class TestCloudflareFallback:
 
 
 class TestGatedStreamRequest:
-    """A stream request (season and episode) answers with resolved hoster
-    links only: a link-out that stayed on the site reaches the serienstream
-    resolver, which cannot follow it (``serienstream_invalid_url``, the production
-    host's VPN address, 2026-10-07). Torznab never asks for one episode."""
+    """A played stream gives a hoster URL only: a link-out that stayed on the
+    site reaches the serienstream resolver, which cannot follow it
+    (``serienstream_invalid_url``, the production host's VPN address,
+    2026-10-07). Torznab never asks for one episode."""
 
     @pytest.fixture(autouse=True)
     def _reset_fetcher(self) -> Iterator[None]:
@@ -1029,11 +1047,10 @@ class TestGatedStreamRequest:
         _StoPlugin.set_browser_fetcher(None)
 
     async def _scrape(self, client: httpx.AsyncClient) -> list[dict[str, object]]:
-        plugin = _make_plugin()
-        plugin._client = client
-        plugin.base_url = "https://s.to"
-        detail = _SeriesDetailParser("https://s.to")
-        return await plugin._scrape_single_episode("stranger-things", 1, 1, detail)
+        plugin = _play_plugin(client)
+        links = [await plugin.resolve_at_play(url) for url in _PLAY_LINKS]
+        resolved = [{"link": link} for link in links if link is not None]
+        return [{"links": resolved}] if resolved else []
 
     @respx.mock
     async def test_all_gated_drops_the_result(self) -> None:
@@ -1045,9 +1062,9 @@ class TestGatedStreamRequest:
                 episodes = await self._scrape(client)
 
         assert episodes == []
-        dropped = [e for e in logs if e["event"] == "sto_gated_links_dropped"]
-        assert len(dropped) == 1
-        assert dropped[0]["count"] == 3
+        dropped = [e for e in logs if e["event"] == "sto_play_link_gated"]
+        assert len(dropped) == 3
+        assert [e["hoster"] for e in dropped] == ["voe", "vidoza", "voe"]
         assert dropped[0]["log_level"] == "info"
         assert "url" not in dropped[0]
 
@@ -1070,8 +1087,88 @@ class TestGatedStreamRequest:
         links = episodes[0]["links"]
         assert isinstance(links, list)
         assert [link["link"] for link in links] == ["https://vidoza.net/x"]
-        dropped = [e for e in logs if e["event"] == "sto_gated_links_dropped"]
-        assert [e["count"] for e in dropped] == [2]
+        dropped = [e for e in logs if e["event"] == "sto_play_link_gated"]
+        assert [e["hoster"] for e in dropped] == ["voe", "voe"]
+
+    @respx.mock
+    async def test_a_missing_button_is_no_gate(self) -> None:
+        _gated_site(respx.mock, trusted="laravel_session=passed")
+        link_outs = respx.mock.routes[1]
+        fetcher = _gate_fetcher(_PASSED)
+        _StoPlugin.set_browser_fetcher(fetcher)
+        missing = _StoPlugin._play_link(
+            _EPISODE_URL,
+            {"link_id": "9999", "provider": "Doodstream", "language": "Deutsch"},
+        )
+
+        async with httpx.AsyncClient() as client:
+            plugin = _play_plugin(client)
+            gated_at = plugin._gated_at
+            with structlog.testing.capture_logs() as logs:
+                target = await plugin.resolve_at_play(missing)
+
+        assert target is None
+        assert link_outs.call_count == 0
+        fetcher.click_through.assert_not_awaited()
+        assert plugin._gated_at == gated_at
+        events = [e["event"] for e in logs]
+        assert "sto_play_link_missing" in events
+        assert "sto_play_link_gated" not in events
+
+    @respx.mock
+    async def test_a_new_link_id_falls_back_to_hoster_and_language(self) -> None:
+        _gated_site(respx.mock, trusted=None)
+        changed = _StoPlugin._play_link(
+            _EPISODE_URL,
+            {"link_id": "9999", "provider": "Vidoza", "language": "Deutsch"},
+        )
+
+        async with httpx.AsyncClient() as client:
+            target = await _play_plugin(client).resolve_at_play(changed)
+
+        assert target == "https://voe.sx/e/def456"
+
+    @respx.mock
+    async def test_a_foreign_link_is_not_requested(self) -> None:
+        link_outs = respx.mock.get(url__startswith="https://evil.example").respond(200)
+
+        async with httpx.AsyncClient() as client:
+            target = await _play_plugin(client).resolve_at_play(
+                "https://evil.example/serie/x/staffel-1/episode-1#link=1001"
+            )
+
+        assert target is None
+        assert link_outs.call_count == 0
+
+    @respx.mock
+    async def test_the_play_link_reads_the_current_domain(self) -> None:
+        _gated_site(respx.mock, trusted=None)
+        old = _PLAY_LINKS[1].replace("https://s.to", "https://serienstream.to")
+
+        async with httpx.AsyncClient() as client:
+            target = await _play_plugin(client).resolve_at_play(old)
+
+        assert target == "https://voe.sx/e/def456"
+
+    @respx.mock
+    async def test_episode_buttons_become_play_links_without_link_outs(
+        self,
+    ) -> None:
+        _gated_site(respx.mock, trusted=None)
+        link_outs = respx.mock.routes[1]
+
+        async with httpx.AsyncClient() as client:
+            plugin = _play_plugin(client)
+            detail = _SeriesDetailParser("https://s.to")
+            [episode] = await plugin._scrape_single_episode(
+                "stranger-things", 1, 1, detail
+            )
+
+        links = episode["links"]
+        assert isinstance(links, list)
+        assert [link["link"] for link in links] == list(_PLAY_LINKS)
+        assert {link["resolve"] for link in links} == {"play"}
+        assert link_outs.call_count == 0
 
 
 class TestGatedSeasons:
@@ -1085,10 +1182,7 @@ class TestGatedSeasons:
         _StoPlugin.set_browser_fetcher(None)
 
     async def _plugin(self, client: httpx.AsyncClient) -> object:
-        plugin = _make_plugin()
-        plugin._client = client
-        plugin.base_url = "https://s.to"
-        return plugin
+        return _play_plugin(client)
 
     @respx.mock
     async def test_seasons_do_not_pass_the_gate(self) -> None:
@@ -1098,7 +1192,7 @@ class TestGatedSeasons:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            links = await plugin._episode_links(_EPISODE_URL, pass_gate=False)
+            links = await plugin._episode_links(_EPISODE_URL)
 
         assert links[0]["link"].startswith("https://s.to/r?t=")
         fetcher.click_through.assert_not_awaited()
@@ -1110,9 +1204,9 @@ class TestGatedSeasons:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            await plugin._episode_links(_EPISODE_URL, pass_gate=False)
+            await plugin._episode_links(_EPISODE_URL)
             requested = link_outs.call_count
-            links = await plugin._episode_links(_EPISODE_URL, pass_gate=False)
+            links = await plugin._episode_links(_EPISODE_URL)
 
         assert requested == 3
         assert link_outs.call_count == requested
@@ -1132,9 +1226,9 @@ class TestGatedSeasons:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            await plugin._episode_links(_EPISODE_URL, pass_gate=False)
+            await plugin._episode_links(_EPISODE_URL)
             plugin._gated_at -= _GATE_RETRY_S
-            await plugin._episode_links(_EPISODE_URL, pass_gate=False)
+            await plugin._episode_links(_EPISODE_URL)
 
         assert link_outs.call_count == 6
 
@@ -1146,8 +1240,8 @@ class TestGatedSeasons:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            await plugin._episode_links(_EPISODE_URL, pass_gate=False)
-            links = await plugin._episode_links(_EPISODE_URL)
+            await plugin._episode_links(_EPISODE_URL)
+            links = [{"link": await plugin.resolve_at_play(_PLAY_LINKS[0])}]
 
         assert links[0]["link"] == "https://voe.sx/e/abc123"
         fetcher.click_through.assert_awaited_once()
@@ -1160,9 +1254,9 @@ class TestGatedSeasons:
 
         async with httpx.AsyncClient() as client:
             plugin = await self._plugin(client)
-            await plugin._episode_links(_EPISODE_URL)
+            await plugin.resolve_at_play(_PLAY_LINKS[0])
             requested = link_outs.call_count
-            await plugin._episode_links(_EPISODE_URL, pass_gate=False)
+            await plugin._episode_links(_EPISODE_URL)
 
         assert link_outs.call_count == requested
 

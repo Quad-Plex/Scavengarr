@@ -21,8 +21,10 @@ from scavengarr.application.stremio.answer import (
     ConvertFn,
     StreamAnswer,
     cache_and_proxy,
+    play_streams,
     rank_streams,
     with_measurements,
+    with_play_streams,
 )
 from scavengarr.application.stremio.plugin_search import (
     BrowserWarmupFn,
@@ -354,13 +356,16 @@ class StremioStreamUseCase:
             ranked, resolved = with_measurements(
                 ranked, resolved, rank_score=self._sorter.rank
             )
+            # Play streams resolve only when they play: never checked here
+            play = await play_streams(
+                progress.results, plugin_languages, rank=self._rank
+            )
+            ranked, resolved = with_play_streams(ranked, resolved, play)
         else:
             await progress.wait(min(deadline, budget_ends))
-            ranked = await self._rank(progress.results, plugin_languages)
-            if self._resolve_fn is None:
-                ranked = deduplicate_by_hoster(ranked)
-            else:
-                ranked = ranked[: self._max_probe_count]
+            ranked = await self._unchecked(
+                progress, plugin_languages, with_play=link_repo is not None
+            )
 
         if not progress.results:
             if progress.total:
@@ -421,6 +426,26 @@ class StremioStreamUseCase:
         )
         stage.outcome = "streams" if streams else "empty"
         return StreamAnswer(streams, source, complete, progress.missing)
+
+    async def _unchecked(
+        self,
+        progress: SearchProgress,
+        plugin_languages: dict[str, str],
+        *,
+        with_play: bool,
+    ) -> list[RankedStream]:
+        """The ranked streams of an answer without the resolve flow; play
+        streams only *with_play* (they need their stored links to play)."""
+        everything = await self._rank(progress.results, plugin_languages)
+        ranked = [s for s in everything if not s.play_plugin]
+        if self._resolve_fn is None:
+            ranked = deduplicate_by_hoster(ranked)
+        else:
+            ranked = ranked[: self._max_probe_count]
+        if with_play:
+            play = [s for s in everything if s.play_plugin]
+            ranked, _ = with_play_streams(ranked, {}, play)
+        return ranked
 
     async def _numbering(
         self, request: StremioStreamRequest, absolute: int | None

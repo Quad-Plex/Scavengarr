@@ -100,6 +100,15 @@ def _hoster_name(url: str, label: str, canonical: CanonicalHosterFn | None) -> s
     return name or domain or "unknown"
 
 
+def _play_hoster(label: str, canonical: CanonicalHosterFn | None) -> str:
+    """The hoster of a play link, from its label alone (its URL names the
+    plugin's site); "" when no resolver handles it: such a link never plays."""
+    name = _normalize_hoster_name(label) if label else ""
+    if canonical is None or not name:
+        return name
+    return canonical(name) or ""
+
+
 def _convert_single_result(
     result: SearchResult,
     plugin_default_language: str | None = None,
@@ -133,7 +142,13 @@ def _convert_single_result(
                 link_language=link.get("language"),
                 plugin_default_language=plugin_default_language,
             )
-            hoster = _hoster_name(url, link.get("hoster") or "", canonical_hoster)
+            play = link.get("resolve") == "play"
+            if play:
+                hoster = _play_hoster(link.get("hoster") or "", canonical_hoster)
+                if not hoster:
+                    continue
+            else:
+                hoster = _hoster_name(url, link.get("hoster") or "", canonical_hoster)
             size = link.get("size") or result.size
             label = link.get("label") or ""
             label_season, label_episode = parse_episode_from_label(label)
@@ -154,6 +169,7 @@ def _convert_single_result(
                     label_season=label_season,
                     label_episode=label_episode,
                     audio=str(audio) if audio else None,
+                    play_plugin=source_plugin if play else "",
                 )
             )
     elif result.download_link:

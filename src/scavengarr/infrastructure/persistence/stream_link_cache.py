@@ -31,6 +31,8 @@ def _serialize_link(link: CachedStreamLink) -> str:
             "resolved_at": link.resolved_at,
             "address_bound": link.address_bound,
             "idle_reset": link.idle_reset,
+            "play_plugin": link.play_plugin,
+            "target_url": link.target_url,
         }
     )
 
@@ -49,6 +51,8 @@ def _deserialize_link(data: str) -> CachedStreamLink:
         resolved_at=d.get("resolved_at", 0.0),
         address_bound=d.get("address_bound", False),
         idle_reset=d.get("idle_reset", False),
+        play_plugin=d.get("play_plugin", ""),
+        target_url=d.get("target_url", ""),
     )
 
 

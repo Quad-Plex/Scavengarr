@@ -9,7 +9,7 @@ the HLS proxy, and their links are saved for those to look up.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -18,6 +18,7 @@ import structlog
 from scavengarr.application.stremio.stream_builder import (
     apply_resolution,
     build_cache_link,
+    build_play_stream,
     build_stream_from_resolved,
     hoster_key,
     is_direct_video_url,
@@ -71,6 +72,41 @@ class StreamAnswer:
     source: AnswerSource
     complete: bool
     missing: tuple[str, ...]  # the plugins whose results the answer lacks
+
+
+def has_play_links(result: SearchResult) -> bool:
+    """Whether *result* has a link its plugin resolves only at play time."""
+    return any(link.get("resolve") == "play" for link in result.download_links or ())
+
+
+async def play_streams(
+    results: list[SearchResult],
+    plugin_languages: dict[str, str],
+    *,
+    rank: Callable[[list[SearchResult], dict[str, str]], Awaitable[list[RankedStream]]],
+) -> list[RankedStream]:
+    """The ranked play streams of *results* (``RankedStream.play_plugin``)."""
+    with_play = [result for result in results if has_play_links(result)]
+    if not with_play:
+        return []
+    return [s for s in await rank(with_play, plugin_languages) if s.play_plugin]
+
+
+def with_play_streams(
+    ranked: list[RankedStream],
+    resolved: dict[int, ResolvedStream],
+    play: list[RankedStream],
+) -> tuple[list[RankedStream], dict[int, ResolvedStream]]:
+    """*ranked* with the *play* streams by score; at an equal score a checked
+    stream comes first. The resolutions move with their streams."""
+    if not play:
+        return ranked, resolved
+    merged = [(s, resolved.get(i)) for i, s in enumerate(ranked)]
+    merged += [(s, None) for s in play]
+    merged.sort(key=lambda pair: -pair[0].rank_score)
+    return [s for s, _ in merged], {
+        i: r for i, (_, r) in enumerate(merged) if r is not None
+    }
 
 
 async def rank_streams(
@@ -173,7 +209,9 @@ async def cache_and_proxy(
     With a resolve callback (*has_resolver*), the streams in *resolved_map*
     (by index) go through ``/play/`` or, for HLS, the proxy
     (``build_stream_from_resolved``); the others are dropped. Without
-    one, every stream goes through ``/play/``. Each answered stream
+    one, every stream goes through ``/play/``. A play stream
+    (``RankedStream.play_plugin``) is resolved only when it plays
+    (``build_play_stream``). Each answered stream
     gets its link saved; one save per ranked stream (dozens) delayed
     the answer by seconds. Each answered stream logs its source
     (``stremio_stream_item``) for *request*.
@@ -185,7 +223,9 @@ async def cache_and_proxy(
     for i, stream in enumerate(streams):
         sid = stream_link_id(ranked[i].url)
         resolved = resolved_map.get(i)
-        if resolved is not None:
+        if ranked[i].play_plugin:
+            built = build_play_stream(stream, ranked[i].hoster, sid, base_url)
+        elif resolved is not None:
             built = build_stream_from_resolved(
                 stream, resolved, ranked[i].url, sid, base_url, user_agent
             )
@@ -203,6 +243,7 @@ async def cache_and_proxy(
         answer.append((built, build_cache_link(sid, ranked[i], resolved)))
         sources[sid] = ranked[i]
 
+    answer = await _kept_play_links(stream_link_repo, answer)
     unsaved = await save_links(stream_link_repo, [lnk for _, lnk in answer])
     proxied = [s for s, lnk in answer if lnk.stream_id not in unsaved]
     for _, lnk in answer:
@@ -217,6 +258,31 @@ async def cache_and_proxy(
             skipped_unsaved=skipped_unsaved,
         )
     return proxied
+
+
+async def _kept_play_links(
+    stream_link_repo: StreamLinkRepository,
+    answer: list[tuple[StremioStream, CachedStreamLink]],
+) -> list[tuple[StremioStream, CachedStreamLink]]:
+    """*answer* with the stored link of each play stream that has one: a new
+    list must not erase the hoster URL or the video found at play time."""
+    play = [i for i, (_, lnk) in enumerate(answer) if lnk.play_plugin]
+    if not play:
+        return answer
+    stored = await asyncio.gather(
+        *(stream_link_repo.get(answer[i][1].stream_id) for i in play),
+        return_exceptions=True,
+    )
+    kept = list(answer)
+    for i, old in zip(play, stored, strict=True):
+        new = answer[i][1]
+        if (
+            isinstance(old, CachedStreamLink)
+            and old.hoster_url == new.hoster_url
+            and (old.target_url or old.video_url)
+        ):
+            kept[i] = (answer[i][0], replace(old, title=new.title, hoster=new.hoster))
+    return kept
 
 
 def log_stream_item(

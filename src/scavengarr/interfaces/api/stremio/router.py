@@ -443,9 +443,11 @@ async def stremio_play(
             hoster=link.hoster,
             url=link.hoster_url,
         )
-        return _error_json(502, "could not extract video URL from hoster")
+        return _resolution_failed(link)
     if _proxied_file(current):
         return _to_file_proxy(request, current)
+    if current.play_plugin and current.is_hls:
+        return _to_playlist(request, current)
 
     log.info(
         _EVENT_PLAY_RESOLVED,
@@ -473,11 +475,32 @@ def _media_kind(link: CachedStreamLink) -> str:
 
 def _proxied_file(link: CachedStreamLink) -> bool:
     """Whether *link* is a file the file proxy serves: a video URL, no HLS,
-    address-bound or idle-reset (``build_stream_from_resolved``)."""
+    address-bound or idle-reset (``build_stream_from_resolved``), or of a
+    play link (its URL was guessed before the hoster was known)."""
     return (
         bool(link.video_url)
         and not link.is_hls
-        and (link.address_bound or link.idle_reset)
+        and (link.address_bound or link.idle_reset or bool(link.play_plugin))
+    )
+
+
+def _resolution_failed(link: CachedStreamLink) -> JSONResponse:
+    """The 502 of a link that gave no video; a play link's names the way out:
+    another stream can play."""
+    if link.play_plugin:
+        return _error_json(502, "this stream gives no video now: select another stream")
+    return _error_json(502, "could not extract video URL from hoster")
+
+
+def _to_playlist(request: Request, link: CachedStreamLink) -> RedirectResponse:
+    """``/play``'s redirect of a play link that turned out HLS to the stream's
+    playlist path."""
+    log.info("stremio_play_to_playlist", stream_id=link.stream_id, hoster=link.hoster)
+    base = str(request.base_url).rstrip("/")
+    return RedirectResponse(
+        url=f"{base}/api/v1/stremio/proxy/{link.stream_id}/{HLS_MASTER}",
+        status_code=302,
+        headers=_CORS_HEADERS,
     )
 
 
@@ -620,8 +643,8 @@ async def _proxy_hls(
         log.info("hls_proxy_converter_refused", stream_id=stream_id)
         return _error_json(403, "HLS streams play in the player, not transcoded")
 
-    link = await _proxy_link(links, stream_id, master=master)
-    if isinstance(link, JSONResponse):
+    link = await _proxy_link(links, stream_id, request, master=master)
+    if isinstance(link, Response):
         return link
 
     if master:
@@ -846,15 +869,16 @@ async def _stored_link(
     fresh = await links.current(link)
     if fresh is None:
         log.warning("hls_proxy_resolution_failed", stream_id=stream_id)
-        return _error_json(502, "could not extract video URL from hoster")
+        return _resolution_failed(link)
     return fresh
 
 
 async def _proxy_link(
-    links: StremioLinks, stream_id: str, *, master: bool
-) -> CachedStreamLink | JSONResponse:
+    links: StremioLinks, stream_id: str, request: Request, *, master: bool
+) -> CachedStreamLink | Response:
     """The stream's link for a playlist or segment request; for the stream's
-    playlist the current one.
+    playlist the current one, or the redirect to the file proxy when a play
+    link's guess was wrong (its hoster gave a file).
 
     Other paths (variants, segments) follow a playlist fetched moments
     before and keep its link.
@@ -862,6 +886,8 @@ async def _proxy_link(
     link = await _stored_link(links, stream_id, current=master)
     if isinstance(link, JSONResponse):
         return link
+    if master and link.play_plugin and _proxied_file(link):
+        return _to_file_proxy(request, link)
     if not link.video_url or not link.is_hls:
         log.warning("hls_proxy_not_hls", stream_id=stream_id)
         return _error_json(400, "stream is not an HLS proxy stream")
