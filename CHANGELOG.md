@@ -4,6 +4,15 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Changed: s.to Link-outs Resolve When a Stream Plays
+
+- A Stremio stream list of the `sto` plugin requests no link-out of the site: each hoster button of the episode page becomes a play link (the page with the button's link id, hoster and language), and the stream is listed without a check. Bursts of link-outs made the site gate them for the session.
+- The link-out of a play link is requested when its stream plays (`resolve_at_play()` of the new capability `PlayResolvingPlugin`): the page is read on the current domain, the button is found by its link id, else by hoster and language, and only its link-out is requested. A gated link-out passes the browser gate once and is requested once more; a page without the button requests nothing and does not stop the season link-outs. Torznab's season scrapes are unchanged. The log event `sto_gated_links_dropped` is replaced by `sto_play_link_gated` and `sto_play_link_missing`.
+- Play streams enter neither the probe window, the per-hoster cap, the resolver nor a background run; at an equal score a checked stream comes first, and an answer without a link repository leaves them out. A play link of a hoster without a resolver is dropped.
+- A play link's URL is guessed from its hoster (`/play` for vidoza, doodstream, streamtape and vinovo, the playlist path for the others, each with `notWebReady`); `/play` redirects an HLS result to the playlist path, and the playlist path redirects a file to the file proxy.
+- The stored stream link keeps the play link's plugin and the hoster URL found at play time (`play_plugin`, `target_url`; old records load): later resolutions and refreshes use it without a request to the site, and a new answer keeps it. A failed play resolution is remembered for 30 s per stream id. A play link that gives no video answers 502 with "this stream gives no video now: select another stream".
+- Tests: `test_sto_play_time_e2e.py`, `test_play_links.py`, `test_sto_plugin.py`.
+
 ### Fixed: Unnamed Link Languages Shared from the Same URL
 
 - A stream link whose source names no language (`Sprache unbekannt`, or no language at all) now takes the language another link to the same URL names, when every named copy agrees: the same hoster URL is the same file, so one site's `GERMAN.DL` release name or German label describes another site's untagged server too. A dubbed label names the shared language before a subtitle one; conflicting languages keep the unnamed copy unnamed, and a named language is never replaced.

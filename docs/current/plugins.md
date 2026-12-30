@@ -52,10 +52,11 @@ class PluginProtocol(Protocol):
 `provides` says what the site offers: streaming hoster links (`stream`), download links (`download`) or both; the base classes default to `download`, and only `stream` and `both` plugins feed the Stremio addon.
 `languages` names the content languages (default `["de"]`); `default_language` is its first entry.
 
-Two capabilities are optional:
+Three capabilities are optional:
 
 - A plugin that places a series episode on the site's own season pages sets `locates_episodes = True` and takes `episode_ref: EpisodeRef | None = None` as a keyword of `search()`; the Stremio search passes the reference to such plugins only (see [Episodes](#episodes)).
 - A plugin whose links sit behind a captcha or a download quota implements `GrabResolvingPlugin` (`resolve_download(url) -> list[str]`): its results keep page URLs, and the links are resolved when an Arr app grabs the result (`plugins/nox.py`, `plugins/animeloads.py`).
+- A plugin whose link-outs cost the site a request each implements `PlayResolvingPlugin` (`resolve_at_play(url) -> str | None`): its stream results carry play links (`resolve: play`), and the hoster URL of one is resolved only when its stream plays (`plugins/sto.py`, see [Link-outs and the sto gate](#link-outs-and-the-sto-gate)).
 
 Every plugin must:
 
@@ -244,9 +245,12 @@ serienfans and filmfans let only about one link-out through per 2 s, so their se
 sto redirects a link-out only when it is opened from the episode page that lists it, so it sends that page as `Referer`.
 
 When none of an episode's link-outs leaves the site, sto gates them for the session.
-For a stream request the stealth browser passes the gate once (`_pass_link_gate()`, up to 60 s, as a task of its own), and the episode page is read again with the browser's session.
-A failed pass is not tried again for 300 s (`_GATE_RETRY_S`), and in that time whole seasons (Torznab) do not request their link-outs at all.
-A stream request drops the link-outs that stayed on the site (`sto_gated_links_dropped`), since the resolver cannot follow them from this address either; Torznab keeps them for JDownloader.
+Bursts of link-outs make the site gate them, so a stream request requests none: each hoster button of the episode page becomes a play link (`resolve: play`), the episode page with the button's link id, hoster and language in the fragment, and the result lists these links in `validated_links`.
+The link-out of a play link is requested only when its stream plays (`resolve_at_play()`, [Play links](stremio-addon.md#play-links)): the plugin checks that the link names one of its domains, reads the page of the link's path on the current domain, takes the button by its link id, else by hoster and language, and requests only that link-out with the page as `Referer`.
+A page without the button gives no hoster URL (`sto_play_link_missing`) and requests no link-out.
+When the requested link-out stays on the site, the stealth browser passes the gate once (`_pass_link_gate()`, up to 60 s, as a task of its own), the page is read again with the browser's session and the link-out is requested once more; a link-out that still stays on the site gives no hoster URL (`sto_play_link_gated`).
+A failed pass is not tried again for 300 s (`_GATE_RETRY_S`), and for 300 s after a gated link-out whole seasons (Torznab) do not request their link-outs at all.
+Torznab scrapes whole seasons without the browser, since a pass unlocks only a few of a search's link-outs, and keeps the link-outs that stayed on the site for JDownloader.
 
 ### How plugins are called
 

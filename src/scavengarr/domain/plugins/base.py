@@ -121,6 +121,19 @@ def locates_episodes(plugin: object) -> bool:
 
 
 @runtime_checkable
+class PlayResolvingPlugin(Protocol):
+    """A plugin that names the hoster of a link only when its stream plays.
+
+    Its ``search()`` returns such a link with ``resolve: play``: it names a
+    button of a page, so a stream list costs the site no request for it.
+    """
+
+    async def resolve_at_play(self, url: str) -> str | None:
+        """The hoster URL of a play link, ``None`` when the site gives none."""
+        ...
+
+
+@runtime_checkable
 class GrabResolvingPlugin(Protocol):
     """Optional plugin capability: resolve download links at grab time.
 

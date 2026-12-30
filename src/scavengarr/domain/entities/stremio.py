@@ -100,6 +100,9 @@ class RankedStream:
     # Known audio layout (e.g. "5.1"), shown in the stream's details and set
     # by plugins whose release data confirms it.
     audio: str | None = None
+    # The plugin that names the hoster URL only at play time
+    # (``PlayResolvingPlugin``); "" for a hoster URL
+    play_plugin: str = ""
 
 
 @dataclass(frozen=True)
@@ -326,6 +329,10 @@ class CachedStreamLink:
     resolved_at: float = 0.0  # time.time() of video_url's resolution; 0: none
     address_bound: bool = False  # the file plays through /proxy/<id>/file
     idle_reset: bool = False  # the file plays through /proxy/<id>/file
+    # A play link's plugin (``PlayResolvingPlugin``), and the hoster URL it
+    # gave at play time; "" for a hoster URL
+    play_plugin: str = ""
+    target_url: str = ""
 
 
 @dataclass(frozen=True)

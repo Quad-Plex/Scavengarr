@@ -22,7 +22,7 @@ import asyncio
 import re
 import time
 from dataclasses import replace
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
@@ -57,6 +57,11 @@ _MAX_PAGES = 42  # 24 results/page → 42 pages for ~1000
 _RESULTS_PER_PAGE = 24
 # Hoster buttons of an episode page; each opens a /r?t= link-out
 _LINK_BOX = "button.link-box[data-play-url]"
+# A play link's fragment (``StoPlugin.resolve_at_play``): the button's link id,
+# hoster and language
+_PLAY_LINK_ID = "link"
+_PLAY_HOSTER = "hoster"
+_PLAY_LANGUAGE = "lang"
 # Provider name of the button that links to the series' streaming service
 _OFFICIAL_PROVIDER = "Provider"
 # The browser's time to pass the link-out gate: Turnstile took ~6 s in the dev
@@ -282,6 +287,7 @@ class _EpisodeHosterParser:
                         "play_url": play_url,
                         "provider": provider,
                         "language": attrs.get("data-language-label") or "",
+                        "link_id": attrs.get("data-link-id") or "",
                     }
                 )
 
@@ -417,27 +423,97 @@ class StoPlugin(HttpxPluginBase):
             for h, url in zip(hosters, resolved, strict=True)
         ]
 
-    async def _episode_links(
-        self, episode_url: str, *, pass_gate: bool = True
-    ) -> list[dict[str, str]]:
-        """Hoster links of an episode page.
+    async def _episode_links(self, episode_url: str) -> list[dict[str, str]]:
+        """Hoster links of an episode page of a season scrape (Torznab).
 
-        When no link-out of the page resolves, the site gates them. For one
-        episode (*pass_gate*, a stream request) the browser passes the gate
-        once and the page is read again, its link-outs now minted for the
-        adopted session. For whole seasons (Torznab) a pass does not help:
-        it unlocks 3 link-outs of the ~950 of a search (VPN IP, 2026-10-04).
-        Gated link-outs stay unresolved (JDownloader can still follow them),
-        and for ``_GATE_RETRY_S`` seasons do not request theirs at all.
+        When no link-out of the page resolves, the site gates them. For whole
+        seasons a browser pass does not help: it unlocks 3 link-outs of the
+        ~950 of a search (VPN IP, 2026-10-04). Gated link-outs stay
+        unresolved (JDownloader can still follow them), and for
+        ``_GATE_RETRY_S`` seasons do not request theirs at all.
         """
-        if not pass_gate and time.monotonic() - self._gated_at < _GATE_RETRY_S:
+        if time.monotonic() - self._gated_at < _GATE_RETRY_S:
             return await self._read_episode_links(episode_url, resolve=False)
         links = await self._read_episode_links(episode_url)
-        if self._gated(links) and pass_gate and await self._pass_link_gate(episode_url):
-            links = await self._read_episode_links(episode_url)
         if self._gated(links):
             self._gated_at = time.monotonic()
         return links
+
+    @staticmethod
+    def _play_link(episode_url: str, hoster: dict[str, str]) -> str:
+        """The play link of a button: its page and, in the fragment, what
+        finds the button again (its link-out token changes)."""
+        fragment = urlencode(
+            {
+                _PLAY_LINK_ID: hoster.get("link_id", ""),
+                _PLAY_HOSTER: hoster["provider"].lower(),
+                _PLAY_LANGUAGE: hoster.get("language", ""),
+            }
+        )
+        return f"{episode_url}#{fragment}"
+
+    async def resolve_at_play(self, url: str) -> str | None:
+        """The hoster URL of a play link (``_play_link``), ``None`` when the
+        site gives none.
+
+        The page of the link's path is read on the current domain and only
+        the played button's link-out is requested. When the site gates it
+        (the link-out stays on the site), the browser passes the gate
+        (``_pass_link_gate``), the page is read again and the link-out
+        requested once more. A page without the button is no gate: no
+        link-out, no browser.
+        """
+        parsed = urlparse(url)
+        await self._ensure_client()
+        await self._verify_domain()
+        known = {*self._domains, urlparse(self.base_url).hostname}
+        if parsed.hostname not in known:
+            self._log.warning("sto_play_link_foreign", host=parsed.hostname)
+            return None
+        wanted = {key: values[0] for key, values in parse_qs(parsed.fragment).items()}
+        page_url = urljoin(self.base_url, parsed.path)
+        found, target = await self._play_target(page_url, wanted)
+        if not found:
+            return None
+        if target is None and await self._pass_link_gate(page_url):
+            found, target = await self._play_target(page_url, wanted)
+        if found and target is None:
+            self._gated_at = time.monotonic()
+            self._log.info(
+                "sto_play_link_gated",
+                plugin=self.name,
+                hoster=wanted.get(_PLAY_HOSTER, ""),
+            )
+        return target
+
+    async def _play_target(
+        self, page_url: str, wanted: dict[str, str]
+    ) -> tuple[bool, str | None]:
+        """Whether the page has the *wanted* button, and the off-site target
+        of its link-out (``None`` when it stays on the site)."""
+        hosters = await self._scrape_episode_hosters(page_url)
+        link_id = wanted.get(_PLAY_LINK_ID, "")
+        button = next(
+            (h for h in hosters if link_id and h.get("link_id") == link_id), None
+        )
+        if button is None:
+            button = next(
+                (
+                    h
+                    for h in hosters
+                    if h["provider"].lower() == wanted.get(_PLAY_HOSTER, "")
+                    and h.get("language", "") == wanted.get(_PLAY_LANGUAGE, "")
+                ),
+                None,
+            )
+        if button is None:
+            self._log.info("sto_play_link_missing", plugin=self.name)
+            return False, None
+        return True, await self._resolve_redirect(
+            urljoin(self.base_url, button["play_url"]),
+            context="hoster",
+            referer=page_url,
+        )
 
     def _gated(self, links: list[dict[str, str]]) -> bool:
         """Whether no link-out resolved: all links stay on the site."""
@@ -510,7 +586,7 @@ class StoPlugin(HttpxPluginBase):
             ep_title: str,
         ) -> dict[str, str | list[dict[str, str]]] | None:
             async with sem:
-                links = await self._episode_links(ep_url, pass_gate=False)
+                links = await self._episode_links(ep_url)
                 if not links:
                     return None
 
@@ -599,6 +675,11 @@ class StoPlugin(HttpxPluginBase):
         }
         if ep_num_match:
             metadata["episode"] = int(ep_num)
+        play_links = [
+            link["link"]
+            for link in ep_links
+            if isinstance(link, dict) and link.get("resolve") == "play"
+        ]
 
         return SearchResult(
             title=full_title,
@@ -607,6 +688,7 @@ class StoPlugin(HttpxPluginBase):
             source_url=ep_url,
             category=torznab_cat,
             metadata=metadata,
+            validated_links=play_links or None,
         )
 
     async def _resolve_season_detail(
@@ -646,6 +728,12 @@ class StoPlugin(HttpxPluginBase):
         is already known (e.g. Stremio stream requests). The episode's
         *title* when known (a located row), else the detail parser's list
         names it.
+
+        Only stream requests ask for one episode (Torznab passes no season
+        or episode). Each button becomes a play link without its link-out:
+        bursts of link-outs make the site gate them, so a stream list
+        requests none, and a play requests the played one
+        (``resolve_at_play``).
         """
         ep_url = (
             f"{self.base_url}/serie/{slug}/staffel-{season_num}/episode-{episode_num}"
@@ -657,23 +745,20 @@ class StoPlugin(HttpxPluginBase):
                     ep_title = ep["de_title"] or ep["en_title"]
                     break
 
-        links = await self._episode_links(ep_url)
-        # Only stream requests ask for one episode (Torznab passes no season
-        # or episode): a link-out the gate kept on the site fails in the
-        # serienstream resolver from this address, so only hoster links go.
-        site = urlparse(self.base_url).hostname
-        resolved = [link for link in links if urlparse(link["link"]).hostname != site]
-        if len(resolved) < len(links):
-            self._log.info(
-                "sto_gated_links_dropped",
-                plugin=self.name,
-                count=len(links) - len(resolved),
-                kept=len(resolved),
-            )
-        if not resolved:
+        hosters = await self._scrape_episode_hosters(ep_url)
+        links = [
+            {
+                "hoster": h["provider"].lower(),
+                "link": self._play_link(ep_url, h),
+                "language": h.get("language", ""),
+                "resolve": "play",
+            }
+            for h in hosters
+        ]
+        if not links:
             return []
 
-        return [{"title": ep_title, "url": ep_url, "links": resolved}]
+        return [{"title": ep_title, "url": ep_url, "links": links}]
 
     async def _process_series(
         self,
