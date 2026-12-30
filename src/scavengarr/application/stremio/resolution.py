@@ -57,6 +57,11 @@ def _has_checked_links(result: SearchResult) -> bool:
     return any(link.get("resolve") != "play" for link in links)
 
 
+def _has_play_links(result: SearchResult) -> bool:
+    """Whether *result* has a play link."""
+    return any(link.get("resolve") == "play" for link in result.download_links or [])
+
+
 class HosterResolution:
     """The resolutions of one request's ranked streams.
 
@@ -393,7 +398,12 @@ class ResolveFlow:
         cached answers (all alike) wait once. Returns whether a run started
         now.
         """
-        if progress.done and not any(map(_has_checked_links, progress.results)):
+        results = progress.results
+        if (
+            progress.done
+            and any(map(_has_play_links, results))
+            and not any(map(_has_checked_links, results))
+        ):
             return False
         if key in self._background_resolutions:
             queue = self._next_runs.setdefault(key, [])

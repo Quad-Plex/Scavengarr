@@ -886,7 +886,7 @@ async def _proxy_link(
     link = await _stored_link(links, stream_id, current=master)
     if isinstance(link, JSONResponse):
         return link
-    if master and _proxied_file(link):
+    if master and link.play_plugin and _proxied_file(link):
         return _to_file_proxy(request, link)
     if not link.video_url or not link.is_hls:
         log.warning("hls_proxy_not_hls", stream_id=stream_id)

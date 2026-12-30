@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Mapping
 from types import SimpleNamespace
 
@@ -250,6 +251,39 @@ class TestBackground:
         assert started is False
         assert spawned == []
 
+    async def test_a_result_without_links_still_starts_a_run(self) -> None:
+        spawned: list[object] = []
+
+        def spawn(coro: object) -> asyncio.Task[None]:
+            spawned.append(coro)
+            coro.close()  # type: ignore[attr-defined]
+            return asyncio.ensure_future(asyncio.sleep(0))
+
+        async def rank(
+            results: list[SearchResult], languages: dict[str, str]
+        ) -> list[RankedStream]:
+            return convert_search_results(results)
+
+        flow = ResolveFlow(
+            rank=rank,
+            cached_resolution_fn=None,
+            telemetry=NO_TELEMETRY,
+            config=StremioConfig(),
+            spawn=spawn,  # type: ignore[arg-type]
+        )
+        progress = SearchProgress()
+        result = SearchResult(title="X", download_link="", download_links=[])
+        progress.add([result], [result])
+        progress.finish()
+
+        async def resolve(url: str, hoster: str) -> ResolvedStream | None:
+            return None
+
+        started = flow.resolve_in_background("key", progress, {}, resolve)
+
+        assert started is True
+        assert len(spawned) == 1
+
 
 @pytest.fixture
 async def player() -> AsyncIterator[tuple[httpx.AsyncClient, _Repo, _Resolver]]:
@@ -294,6 +328,25 @@ class TestWrongGuess:
 
         assert answer.status_code == 302
         assert answer.headers["location"] == f"{_ADDON}/proxy/{sid}/file"
+
+    async def test_the_playlist_refuses_a_bound_file_of_another_plugin(
+        self, player: tuple[httpx.AsyncClient, _Repo, _Resolver]
+    ) -> None:
+        client, repo, _ = player
+        link = CachedStreamLink(
+            stream_id="bound",
+            hoster_url=_EMBED,
+            hoster="voe",
+            video_url=_FILE,
+            resolved_at=time.time(),
+            address_bound=True,
+        )
+        await repo.save(link)
+
+        answer = await client.get(f"{_ADDON}/proxy/bound/scavengarr.m3u8")
+
+        assert answer.status_code == 400
+        assert answer.json()["error"] == "stream is not an HLS proxy stream"
 
     async def test_a_failed_play_link_names_another_stream(
         self, player: tuple[httpx.AsyncClient, _Repo, _Resolver]
