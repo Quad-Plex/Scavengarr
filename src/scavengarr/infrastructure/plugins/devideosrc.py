@@ -34,16 +34,24 @@ from typing import Any, Literal
 import httpx
 import structlog
 
-from scavengarr.infrastructure.plugins.episodes import episode_label
+from scavengarr.domain.plugins.base import SearchResult
+from scavengarr.infrastructure.plugins.categories import filter_by_category
+from scavengarr.infrastructure.plugins.episodes import (
+    episode_label,
+    filter_episodes,
+)
 
 log = structlog.get_logger(__name__)
 
 BASE_URL = "https://devideosrc.co"
 
 PlayerKind = Literal["movie", "tv"]
+RequestKind = Literal["movie", "series"]
 
 _PAGE_ATTEMPTS = 3
 _PAGE_RETRY_DELAY_S = 2.0  # x attempt number
+_IMDB_ID_RE = re.compile(r"tt\d+")
+_EPISODE_LABEL_RE = re.compile(r"(\d+)x(\d+) ")
 
 # hdfilme.ceo embeds /custom/movie/<imdb> (lazily, from data-src); the
 # classic page /movie/<imdb> still carries the token
@@ -87,6 +95,11 @@ def find_player(html: str) -> DevideosrcPlayer | None:
         if imdb:
             return DevideosrcPlayer(kind="tv", imdb_id=imdb.group(1))
     return None
+
+
+def is_valid_imdb_id(imdb_id: str) -> bool:
+    """Whether *imdb_id* is a plain IMDb title id (``tt`` and digits)."""
+    return _IMDB_ID_RE.fullmatch(imdb_id) is not None
 
 
 def player_url(player: DevideosrcPlayer) -> str:
@@ -241,6 +254,9 @@ async def fetch_links(
     Concurrent calls for one player share one fetch (the first caller's
     client and *request_kwargs*).
     """
+    if not is_valid_imdb_id(player.imdb_id):
+        log.warning("devideosrc_invalid_imdb_id")
+        return PlayerLinks(kind=player.kind, links=[])
     task = _inflight.get(player)
     if task is None:
         task = asyncio.ensure_future(_fetch_links(client, player, **request_kwargs))
@@ -268,3 +284,126 @@ async def _fetch_links(
         return PlayerLinks(kind=player.kind, links=[])
     links = movie_links(payload) if player.kind == "movie" else tv_links(payload)
     return PlayerLinks(kind=player.kind, links=links)
+
+
+@dataclass(frozen=True)
+class RequestLinks:
+    """Links of a Stremio request player, filtered to its episode."""
+
+    player: DevideosrcPlayer
+    links: list[dict[str, str]]
+    is_series: bool
+
+
+@dataclass(frozen=True)
+class RequestLookup:
+    """A direct lookup's inferred kind and its search result, if any."""
+
+    kind: RequestKind | None
+    result: SearchResult | None
+
+
+def _request_kind(
+    content_type: str | None, category: int | None, season: int | None
+) -> RequestKind | None:
+    if content_type == "movie":
+        return "movie"
+    if content_type == "series":
+        return "series"
+    if content_type is not None:
+        return None
+    is_series = (category or 0) >= 5000 or season is not None
+    return "series" if is_series else "movie"
+
+
+def _filter_request_links(
+    links: list[dict[str, str]], season: int | None, episode: int | None
+) -> list[dict[str, str]]:
+    if season is not None:
+        return filter_episodes(links, season, episode)
+    if episode is None:
+        return links
+    matched: list[dict[str, str]] = []
+    for link in links:
+        match = _EPISODE_LABEL_RE.match(link.get("label", ""))
+        if match and int(match.group(2)) == episode:
+            matched.append(link)
+    return matched
+
+
+async def fetch_request_links(
+    client: httpx.AsyncClient,
+    *,
+    imdb_id: str,
+    is_series: bool,
+    season: int | None,
+    episode: int | None,
+    **request_kwargs: Any,
+) -> RequestLinks:
+    """Fetch the player links for a Stremio request by its IMDb id.
+
+    The returned player is the one that actually answered (a series request
+    can fall back to the movie player); links of a series request are
+    filtered to *season*/*episode* when either is given.
+    """
+    player = DevideosrcPlayer(kind="tv" if is_series else "movie", imdb_id=imdb_id)
+    if not is_valid_imdb_id(imdb_id):
+        return RequestLinks(player=player, links=[], is_series=is_series)
+    found = await fetch_links(client, player, **request_kwargs)
+    links = found.links
+    actual_series = found.kind == "tv" or is_series
+    if actual_series and (season is not None or episode is not None) and links:
+        links = _filter_request_links(links, season, episode)
+    return RequestLinks(
+        player=DevideosrcPlayer(kind=found.kind, imdb_id=imdb_id),
+        links=links,
+        is_series=actual_series,
+    )
+
+
+async def lookup_request(
+    client: httpx.AsyncClient,
+    *,
+    title: str,
+    imdb_id: str | None,
+    content_type: str | None,
+    category: int | None,
+    season: int | None,
+    episode: int | None,
+    **request_kwargs: Any,
+) -> RequestLookup:
+    """Build a plugin's direct stream result from a Stremio request's IMDb id.
+
+    A missing or malformed IMDb id, or an unknown content type, returns no
+    result without an HTTP request. The result is labelled 5070 for an anime
+    series request (5070), otherwise 5000 for series and 2000 for movies.
+    """
+    if not imdb_id or not is_valid_imdb_id(imdb_id):
+        return RequestLookup(kind=None, result=None)
+    kind = _request_kind(content_type, category, season)
+    if kind is None:
+        return RequestLookup(kind=None, result=None)
+    found = await fetch_request_links(
+        client,
+        imdb_id=imdb_id,
+        is_series=kind == "series",
+        season=season,
+        episode=episode,
+        **request_kwargs,
+    )
+    if not found.links:
+        return RequestLookup(kind=kind, result=None)
+    result_category = 2000
+    if found.is_series:
+        result_category = 5070 if category == 5070 else 5000
+    result = SearchResult(
+        title=title,
+        download_link=found.links[0]["link"],
+        download_links=found.links,
+        source_url=player_url(found.player),
+        category=result_category,
+        metadata={"imdb_id": imdb_id},
+    )
+    if category is not None and not filter_by_category([result], category):
+        return RequestLookup(kind=kind, result=None)
+    return RequestLookup(kind=kind, result=result)

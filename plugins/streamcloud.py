@@ -1,7 +1,7 @@
 """streamcloud Python plugin for Scavengarr.
 
 Scrapes the German streaming site of the streamcloud network (currently
-streamcloud.date) with:
+streamcloud.ws) with:
 - httpx for all requests (server-rendered HTML, no JS challenges)
 - GET /suche?q={query} for keyword search (2026-11 layout; the old DLE
   ``/?do=search&subaction=search&story={query}`` URL is kept as a fallback)
@@ -15,8 +15,8 @@ streamcloud.date) with:
 - Category filtering (Movies/TV/Anime)
 - Bounded concurrency for detail page scraping
 
-Domains: streamcloud.date is the current host (2026-11);
-streamcloud.download and streamcloud.plus redirect to it. The site moved
+Domains: streamcloud.ws is the current host (2026-12; streamcloud.date,
+streamcloud.download and streamcloud.plus redirect to it). The site moved
 from the DLE ``div.item.cf`` cards to ``div.grid > a.cv`` cards; the parser
 accepts both. No authentication required.
 """
@@ -50,7 +50,12 @@ from scavengarr.infrastructure.plugins.relevance import (
 # ---------------------------------------------------------------------------
 # Configurable settings
 # ---------------------------------------------------------------------------
-_DOMAINS = ["streamcloud.date", "streamcloud.download", "streamcloud.plus"]
+_DOMAINS = [
+    "streamcloud.ws",
+    "streamcloud.date",
+    "streamcloud.download",
+    "streamcloud.plus",
+]
 _RESULTS_PER_PAGE = 12
 _MAX_PAGES = 84  # 12 results/page → 84 pages for ~1000
 
@@ -540,6 +545,51 @@ class StreamcloudPlugin(HttpxPluginBase):
             metadata=metadata,
         )
 
+    async def _devideosrc_lookup(
+        self,
+        query: str,
+        category: int | None,
+        season: int | None,
+        episode: int | None,
+    ) -> list[SearchResult]:
+        """Hoster links from the shared devideosrc player via the IMDb id.
+
+        Stremio requests carry the IMDb id, so the player answers directly
+        without the Cloudflare-gated site search. Without the id (Torznab)
+        this returns nothing and the normal site search runs.
+        """
+        external = search_external_ids.get(None)
+        if external is None or not external.imdb_id:
+            return []
+        client = await self._ensure_client()
+        try:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title=query,
+                imdb_id=external.imdb_id,
+                content_type=external.content_type,
+                category=category,
+                season=season,
+                episode=episode,
+                **self._request_kwargs(client),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._log.warning(
+                "streamcloud_devideosrc_error",
+                imdb_id=external.imdb_id,
+                error=str(exc),
+            )
+            return []
+        results = [lookup.result] if lookup.result is not None else []
+        if lookup.kind is not None:
+            self._log.info(
+                "streamcloud_devideosrc_lookup",
+                imdb_id=external.imdb_id,
+                kind=lookup.kind,
+                result_count=len(results),
+            )
+        return results
+
     async def _direct_lookup(
         self,
         query: str,
@@ -597,11 +647,13 @@ class StreamcloudPlugin(HttpxPluginBase):
             if category is None:
                 return []  # the site has films and series only
         await self._ensure_client()
-        await self._verify_domain()
-
         if not query:
             return []
 
+        direct = await self._devideosrc_lookup(query, category, season, episode)
+        if direct:
+            return direct
+        await self._verify_domain()
         direct = await self._direct_lookup(query, category, season, episode)
         if direct:
             return direct

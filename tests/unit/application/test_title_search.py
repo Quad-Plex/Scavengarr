@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 import unicodedata
+from contextvars import ContextVar
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,11 +17,12 @@ import pytest
 from scavengarr.application.stremio.search_cache import STALE_SECONDS, CachedSearch
 from scavengarr.application.stremio.title_search import answer_budget_s
 from scavengarr.application.use_cases.stremio_stream import StremioStreamUseCase
-from scavengarr.domain.entities.stremio import TitleMatchInfo
+from scavengarr.domain.entities.stremio import ExternalIds, TitleMatchInfo
 from scavengarr.domain.plugins.base import SearchResult
 from scavengarr.infrastructure.concurrency import ConcurrencyPool
 from scavengarr.infrastructure.plugins.constants import (
     DEFAULT_USER_AGENT,
+    search_external_ids,
     search_max_results,
 )
 from scavengarr.infrastructure.stremio.episode_filter import filter_by_episode
@@ -604,7 +606,10 @@ def _site_by_query(answers: dict[str, list[SearchResult]]) -> AsyncMock:
 
 
 def _series_use_case(
-    sites: dict[str, AsyncMock], info: TitleMatchInfo
+    sites: dict[str, AsyncMock],
+    info: TitleMatchInfo,
+    *,
+    external_ids_var: ContextVar[ExternalIds | None] | None = None,
 ) -> StremioStreamUseCase:
     tmdb = AsyncMock()
     tmdb.get_title_and_year = AsyncMock(return_value=info)
@@ -615,7 +620,12 @@ def _series_use_case(
     )
     plugins.get.side_effect = sites.__getitem__
     config = make_config(plugin_timeout_seconds=1.0, stream_deadline_seconds=2.0)
-    return make_use_case(tmdb=tmdb, plugins=plugins, config=config)
+    return make_use_case(
+        tmdb=tmdb,
+        plugins=plugins,
+        config=config,
+        external_ids_var=external_ids_var,
+    )
 
 
 _SHIPPUDEN = TitleMatchInfo(
@@ -760,4 +770,28 @@ class TestShorterTitles:
         assert sorted(s.url for s in streams) == [
             "https://dood.to/e/bleach",
             "https://voe.sx/e/tybw",
+        ]
+
+
+class TestExternalIds:
+    async def test_imdb_id_reaches_plugins_without_a_tmdb_id(self) -> None:
+        """TMDB-less deployments still get the IMDb id for direct lookups."""
+        seen: list[ExternalIds | None] = []
+
+        async def _search(*_args: object, **_kwargs: object) -> list[SearchResult]:
+            seen.append(search_external_ids.get(None))
+            return []
+
+        site = AsyncMock()
+        site.isolated_search = AsyncMock(side_effect=_search)
+        uc = _series_use_case(
+            {"hdfilme": site},
+            TitleMatchInfo(title="Es", year=2017),
+            external_ids_var=search_external_ids,
+        )
+
+        await uc.execute(make_request(imdb_id="tt1396484", content_type="movie"))
+
+        assert seen == [
+            ExternalIds(imdb_id="tt1396484", tmdb_id=None, content_type="movie")
         ]

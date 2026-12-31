@@ -485,3 +485,13 @@ class TestSuperVideoBrowserFallback:
         resolver = SuperVideoResolver(http_client=self._cf_client(), stealth_pool=pool)
 
         assert await resolver.resolve("https://supervideo.cc/e/abc123def456") is None
+
+
+class TestSuperVideoAliases:
+    def test_superplayer_dispatches_to_supervideo(self) -> None:
+        resolver = SuperVideoResolver(http_client=MagicMock(spec=httpx.AsyncClient))
+        registry = HosterResolverRegistry(resolvers=[resolver])
+
+        assert "superplayer" in resolver.supported_domains
+        assert registry.resolver_name("https://superplayer.ws/e/abc123") == "supervideo"
+        assert registry.canonical_hoster("superplayer") == "supervideo"

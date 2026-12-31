@@ -178,7 +178,7 @@ def _extract_packed_eval(html: str) -> str | None:
 class SuperVideoResolver:
     """Resolves SuperVideo embed pages to playable video URLs.
 
-    Supports supervideo.cc, supervideo.tv.
+    Supports supervideo.cc, supervideo.tv and superplayer.ws.
     Uses httpx by default; falls back to StealthPool when Cloudflare
     JS challenge is detected (403 + "Just a moment").
     """
@@ -199,6 +199,11 @@ class SuperVideoResolver:
     @property
     def name(self) -> str:
         return "supervideo"
+
+    @property
+    def supported_domains(self) -> frozenset[str]:
+        """Player domains dispatched to this resolver by the registry."""
+        return frozenset({"supervideo", "superplayer"})
 
     async def resolve(self, url: str) -> ResolvedStream | None:
         """Fetch SuperVideo embed page and extract video URL.

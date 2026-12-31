@@ -59,6 +59,6 @@ How the plugins work: [Plugins](../current/plugins.md).
 | `serienfans` | serienfans.org | 0 | Downloads | httpx | de |
 | `serienjunkies` | serienjunkies.org | 0 | Downloads | httpx | de |
 | `sto` | serienstream.to | 2 | Streams | httpx | de |
-| `streamcloud` | streamcloud.date | 2 | Streams | httpx | de |
-| `streamkiste` | streamkiste.onl | 0 | Streams | httpx | de |
+| `streamcloud` | streamcloud.ws | 3 | Streams | httpx | de |
+| `streamkiste` | streamkiste.loan | 1 | Streams | httpx | de |
 | `warezomen` | warezomen.com | 0 | Downloads | httpx | de |

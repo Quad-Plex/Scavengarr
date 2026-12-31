@@ -356,11 +356,10 @@ class TitleSearch:
                 None,
             )
             external_ids = None
-            if tmdb_id is not None:
+            imdb_id = request.imdb_id if request.imdb_id.startswith("tt") else None
+            if tmdb_id is not None or imdb_id is not None:
                 external_ids = ExternalIds(
-                    imdb_id=(
-                        request.imdb_id if request.imdb_id.startswith("tt") else None
-                    ),
+                    imdb_id=imdb_id,
                     tmdb_id=tmdb_id,
                     content_type=request.content_type,
                 )

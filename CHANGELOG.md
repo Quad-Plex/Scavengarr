@@ -4,6 +4,12 @@ All notable changes to Scavengarr are documented in this file. Format: version, 
 
 ## Unreleased (staging)
 
+### Fixed: Direct devideosrc Lookup for Stremio Requests
+
+- hdfilme, streamcloud and streamkiste resolve a Stremio request from its IMDb id through the shared devideosrc player before any site search, so Cloudflare-gated search pages are skipped; the moved streamcloud (`streamcloud.ws`) and streamkiste (`streamkiste.loan`) mirrors are the primary domains. A series request filters links to its season/episode, a 5070 request keeps the anime label, and a missing or malformed IMDb id or an unavailable player falls back to the normal site search.
+- The SuperVideo resolver also accepts the `superplayer` hoster alias.
+- Tests: `test_devideosrc.py` (request lookup, validation, episode filter, player fallback), `test_hdfilme_plugin.py`, `test_streamcloud_plugin.py`, `test_streamkiste_plugin.py`, `test_title_search.py` and `test_supervideo_resolver.py`.
+
 ### Changed: s.to Link-outs Resolve When a Stream Plays
 
 - A Stremio stream list of the `sto` plugin requests no link-out of the site: each hoster button of the episode page becomes a play link (the page with the button's link id, hoster and language), and the stream is listed without a check. Bursts of link-outs made the site gate them for the session.

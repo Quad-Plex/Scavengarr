@@ -1,6 +1,6 @@
 """streamkiste Python plugin for Scavengarr.
 
-Scrapes streamkiste.onl (German streaming site, Next.js front end since
+Scrapes streamkiste.loan (German streaming site, Next.js front end since
 2026-11) with:
 - httpx for all requests (server-rendered HTML, no JS challenges)
 - GET /suche?q={query}; one result page, the site caps the hit list itself
@@ -13,8 +13,9 @@ Scrapes streamkiste.onl (German streaming site, Next.js front end since
 - Category filtering (Movies/TV/Anime)
 - Bounded concurrency for detail page scraping
 
-Domain: streamkiste.onl. The former mirrors (.bid, .taxi, .tv, .sx, .al, .city)
-are dead or redirect to .onl, and the legacy DLE search form is gone with them.
+Domain: streamkiste.loan (2026-12; streamkiste.onl redirects to it). The
+former mirrors (.bid, .taxi, .tv, .sx, .al, .city, .onl) redirect to .loan or
+are dead, and the legacy DLE search form is gone with them.
 No authentication required.
 """
 
@@ -34,6 +35,7 @@ from scavengarr.infrastructure.plugins.categories import (
     served_category,
     stream_category,
 )
+from scavengarr.infrastructure.plugins.constants import search_external_ids
 from scavengarr.infrastructure.plugins.dom import parse_page
 from scavengarr.infrastructure.plugins.episodes import filter_episodes
 from scavengarr.infrastructure.plugins.httpx_base import HttpxPluginBase
@@ -46,7 +48,7 @@ from scavengarr.infrastructure.plugins.relevance import (
 # ---------------------------------------------------------------------------
 # Configurable settings
 # ---------------------------------------------------------------------------
-_DOMAINS = ["streamkiste.onl"]
+_DOMAINS = ["streamkiste.loan", "streamkiste.onl"]
 _MAX_PAGES = 1  # the 2026-11 front end has one page and ignores ?page=
 
 # ---------------------------------------------------------------------------
@@ -265,7 +267,7 @@ class _DetailPageParser:
 
 
 class StreamkistePlugin(HttpxPluginBase):
-    """Python plugin for streamkiste.onl using httpx."""
+    """Python plugin for streamkiste.loan using httpx."""
 
     name = "streamkiste"
     provides = "stream"
@@ -383,6 +385,50 @@ class StreamkistePlugin(HttpxPluginBase):
             metadata=metadata,
         )
 
+    async def _devideosrc_lookup(
+        self,
+        query: str,
+        category: int | None,
+        season: int | None,
+        episode: int | None,
+    ) -> list[SearchResult]:
+        """Links from the shared devideosrc player via the IMDb id.
+
+        Stremio requests carry the IMDb id, so the player answers directly
+        without the Cloudflare-gated site search.
+        """
+        external = search_external_ids.get(None)
+        if external is None or not external.imdb_id:
+            return []
+        client = await self._ensure_client()
+        try:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title=query,
+                imdb_id=external.imdb_id,
+                content_type=external.content_type,
+                category=category,
+                season=season,
+                episode=episode,
+                **self._request_kwargs(client),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._log.warning(
+                "streamkiste_devideosrc_error",
+                imdb_id=external.imdb_id,
+                error=str(exc),
+            )
+            return []
+        results = [lookup.result] if lookup.result is not None else []
+        if lookup.kind is not None:
+            self._log.info(
+                "streamkiste_devideosrc_lookup",
+                imdb_id=external.imdb_id,
+                kind=lookup.kind,
+                result_count=len(results),
+            )
+        return results
+
     async def search(
         self,
         query: str,
@@ -390,7 +436,7 @@ class StreamkistePlugin(HttpxPluginBase):
         season: int | None = None,
         episode: int | None = None,
     ) -> list[SearchResult]:
-        """Search streamkiste.onl and return results with stream links."""
+        """Search streamkiste.loan and return results with stream links."""
         if category is None and season is not None:
             category = 5000  # a season request is a series request
         if category is not None:
@@ -398,10 +444,13 @@ class StreamkistePlugin(HttpxPluginBase):
             if category is None:
                 return []  # the site has films and series only
         await self._ensure_client()
-        await self._verify_domain()
-
         if not query:
             return []
+
+        direct = await self._devideosrc_lookup(query, category, season, episode)
+        if direct:
+            return direct
+        await self._verify_domain()
 
         # Each hit costs a detail page and its player: scrape real matches only
         all_items = relevant_hits(

@@ -437,3 +437,278 @@ class TestSeriesPlayerForMovies:
 
         assert found.links == []
         assert not serial.called
+
+
+class TestImdbIdValidation:
+    @pytest.mark.parametrize("imdb_id", ["tt123/../../x", "tt123?x=y", "tt", "nm1"])
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_invalid_ids_make_no_request(self, imdb_id: str) -> None:
+        player = DevideosrcPlayer(kind="movie", imdb_id=imdb_id)
+        async with httpx.AsyncClient() as client:
+            assert (await devideosrc.fetch_links(client, player)).links == []
+            found = await devideosrc.fetch_request_links(
+                client,
+                imdb_id=imdb_id,
+                is_series=False,
+                season=None,
+                episode=None,
+            )
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="x",
+                imdb_id=imdb_id,
+                content_type="movie",
+                category=2000,
+                season=None,
+                episode=None,
+            )
+
+        assert found.links == []
+        assert lookup.result is None
+        assert not respx.calls
+
+
+class TestFetchRequestLinks:
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_movie_returns_links_and_movie_player(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/movie/tt0371746").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_MOVIE_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            found = await devideosrc.fetch_request_links(
+                client,
+                imdb_id="tt0371746",
+                is_series=False,
+                season=None,
+                episode=None,
+            )
+
+        assert found.player == _MOVIE
+        assert found.is_series is False
+        assert [link["hoster"] for link in found.links] == ["doodstream", "dropload"]
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_series_filters_to_requested_episode(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/serial/tt0903747").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_TV_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            found = await devideosrc.fetch_request_links(
+                client,
+                imdb_id="tt0903747",
+                is_series=True,
+                season=2,
+                episode=3,
+            )
+
+        assert found.player == _SERIES
+        assert found.is_series is True
+        assert [link["label"] for link in found.links] == ["2x3 mxdrop"]
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_episode_without_season_filters_by_episode(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/serial/tt0903747").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_TV_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            found = await devideosrc.fetch_request_links(
+                client,
+                imdb_id="tt0903747",
+                is_series=True,
+                season=None,
+                episode=3,
+            )
+
+        assert [link["label"] for link in found.links] == ["2x3 mxdrop"]
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_series_without_episode_keeps_all_links(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/serial/tt0903747").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_TV_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            found = await devideosrc.fetch_request_links(
+                client,
+                imdb_id="tt0903747",
+                is_series=True,
+                season=None,
+                episode=None,
+            )
+
+        assert [link["label"] for link in found.links] == ["1x1 dropload", "2x3 mxdrop"]
+
+
+class TestLookupRequest:
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_movie_result(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/movie/tt0371746").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_MOVIE_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="Iron Man",
+                imdb_id="tt0371746",
+                content_type="movie",
+                category=2000,
+                season=None,
+                episode=None,
+            )
+
+        assert lookup.kind == "movie"
+        assert lookup.result is not None
+        assert lookup.result.category == 2000
+        assert lookup.result.metadata == {"imdb_id": "tt0371746"}
+        assert lookup.result.source_url == "https://devideosrc.co/movie/tt0371746"
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_anime_series_episode_is_5070(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/serial/tt0903747").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_TV_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="Series A",
+                imdb_id="tt0903747",
+                content_type="series",
+                category=5070,
+                season=2,
+                episode=3,
+            )
+
+        assert lookup.kind == "series"
+        assert lookup.result is not None
+        assert lookup.result.category == 5070
+        assert [link["label"] for link in lookup.result.download_links] == [
+            "2x3 mxdrop"
+        ]
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_series_movie_fallback_uses_the_answered_player_page(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/serial/tt0903747").respond(
+            200, text="<html>no token</html>"
+        )
+        respx.get(url__startswith="https://devideosrc.co/movie/tt0903747").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_MOVIE_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="Series A",
+                imdb_id="tt0903747",
+                content_type="series",
+                category=5000,
+                season=None,
+                episode=None,
+            )
+
+        assert lookup.result is not None
+        assert lookup.result.category == 5000
+        assert lookup.result.source_url == "https://devideosrc.co/movie/tt0903747"
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_content_type_is_inferred_from_category_or_season(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/serial/tt0903747").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_TV_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="Series A",
+                imdb_id="tt0903747",
+                content_type=None,
+                category=5000,
+                season=None,
+                episode=None,
+            )
+
+        assert lookup.kind == "series"
+        assert lookup.result is not None
+        assert lookup.result.category == 5000
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_unknown_content_type_makes_no_request(self) -> None:
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="x",
+                imdb_id="tt0371746",
+                content_type="tv",
+                category=5000,
+                season=None,
+                episode=None,
+            )
+
+        assert lookup.kind is None
+        assert lookup.result is None
+        assert not respx.calls
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_empty_links_keep_the_kind_but_return_no_result(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/movie/tt0371746").respond(
+            200, text="<html>no token</html>"
+        )
+
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="x",
+                imdb_id="tt0371746",
+                content_type="movie",
+                category=2000,
+                season=None,
+                episode=None,
+            )
+
+        assert lookup.kind == "movie"
+        assert lookup.result is None
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_movie_result_is_dropped_for_an_anime_series_request(self) -> None:
+        respx.get(url__startswith="https://devideosrc.co/movie/tt0371746").respond(
+            200, text=_PLAYER_HTML
+        )
+        respx.post(_EMBED_LINKS).respond(200, json=_MOVIE_PAYLOAD)
+
+        async with httpx.AsyncClient() as client:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title="x",
+                imdb_id="tt0371746",
+                content_type="movie",
+                category=5070,
+                season=None,
+                episode=None,
+            )
+
+        assert lookup.kind == "movie"
+        assert lookup.result is None

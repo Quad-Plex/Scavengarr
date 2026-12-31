@@ -141,7 +141,7 @@ The second-level names each resolver takes, its name included, and the full host
 - `streamtape`: `gettapeads`, `shavetape`, `strcloud`, `streamadblocker`, `streamta`, `streamtape`, `streamtapeadblock`, `streamtapeadblockuser`, `strtape`, `strtpe`, `tapeadvertisement`, `tapeblocker`, `watchadsontape`
 - `streamwish`: `auvexiug`, `awish`, `cloudwish`, `davioad`, `dumbalag`, `dwish`, `embedwish`, `guxhag`, `habetar`, `hailindihg`, `haxloppd`, `hglink`, `hgplaycdn`, `hlsflex`, `kravaxxa`, `obeywish`, `playerwish`, `rapidplayers`, `recordplay`, `streamhg`, `streamwish`, `swiftplayers`, `tryzendm`, `ultpreplayer`, `wishembed`, `wishonly`, `xenolyzb`, `yuguaab`, `zuvioeb`
 - `strmup`: `streamup`, `strmup`, `vidara`, `vidaraa`; hosts `kinoger.pw`
-- `supervideo`: `supervideo`
+- `supervideo`: `superplayer`, `supervideo`
 - `turbobit`: `turb`, `turbo`, `turbobit`
 - `uploaded`: `ul`, `uploaded`
 - `upns`: `upns`

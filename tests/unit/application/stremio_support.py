@@ -10,12 +10,14 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlparse
 
 from scavengarr.application.stremio.search_cache import CachedSearch
 from scavengarr.application.use_cases.stremio_stream import StremioStreamUseCase
 from scavengarr.domain.entities.stremio import (
+    ExternalIds,
     ResolvedStream,
     StremioStream,
     StremioStreamRequest,
@@ -103,6 +105,7 @@ def make_use_case(
     anime_ids: AnimeIdResolverPort = NO_ANIME_IDS,
     pool: ConcurrencyPool | None = None,
     series_meta: SeriesMetaPort = NO_SERIES_META,
+    external_ids_var: ContextVar[ExternalIds | None] | None = None,
 ) -> StremioStreamUseCase:
     engine = search_engine or AsyncMock()
     # Default: validate_results returns input unchanged
@@ -124,6 +127,7 @@ def make_use_case(
         episode_filter_fn=filter_by_episode,
         user_agent=DEFAULT_USER_AGENT,
         max_results_var=search_max_results,
+        external_ids_var=external_ids_var,
         stream_link_repo=stream_link_repo,
         resolve_fn=resolve_fn,
         cached_resolution_fn=cached_resolution_fn,

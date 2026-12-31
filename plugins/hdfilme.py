@@ -539,6 +539,50 @@ class HdfilmePlugin(HttpxPluginBase):
                         results.append(sr)
         return results
 
+    async def _devideosrc_lookup(
+        self,
+        query: str,
+        category: int | None,
+        season: int | None,
+        episode: int | None,
+    ) -> list[SearchResult]:
+        """Links from the shared devideosrc player via the IMDb id.
+
+        Stremio requests carry the IMDb id, so the player answers directly
+        without the Cloudflare-gated site search.
+        """
+        external = search_external_ids.get(None)
+        if external is None or not external.imdb_id:
+            return []
+        client = await self._ensure_client()
+        try:
+            lookup = await devideosrc.lookup_request(
+                client,
+                title=query,
+                imdb_id=external.imdb_id,
+                content_type=external.content_type,
+                category=category,
+                season=season,
+                episode=episode,
+                **self._request_kwargs(client),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._log.warning(
+                "hdfilme_devideosrc_error",
+                imdb_id=external.imdb_id,
+                error=str(exc),
+            )
+            return []
+        results = [lookup.result] if lookup.result is not None else []
+        if lookup.kind is not None:
+            self._log.info(
+                "hdfilme_devideosrc_lookup",
+                imdb_id=external.imdb_id,
+                kind=lookup.kind,
+                result_count=len(results),
+            )
+        return results
+
     async def _direct_lookup(
         self,
         query: str,
@@ -599,6 +643,9 @@ class HdfilmePlugin(HttpxPluginBase):
         await self._ensure_client()
 
         if query:
+            direct = await self._devideosrc_lookup(query, category, season, episode)
+            if direct:
+                return direct
             direct = await self._direct_lookup(query, category, season, episode)
             if direct:
                 return direct

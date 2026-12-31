@@ -539,7 +539,7 @@ class TestHdfilmePlugin:
         plug._search_page = AsyncMock()
 
         token = search_external_ids.set(
-            ExternalIds(imdb_id="tt1396484", tmdb_id=346364, content_type="movie")
+            ExternalIds(imdb_id=None, tmdb_id=346364, content_type="movie")
         )
         try:
             results = await plug.search("Es")
@@ -549,6 +549,124 @@ class TestHdfilmePlugin:
 
         assert [result.title for result in results] == ["Braveheart"]
         plug._search_page.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_lookup_skips_the_site(self) -> None:
+        plug = _make_plugin()
+        _mock_site("", {})
+        plug._search_page = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt1396484", tmdb_id=346364, content_type="movie")
+        )
+        try:
+            results = await plug.search("Es")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert [result.title for result in results] == ["Es"]
+        assert results[0].category == 2000
+        assert results[0].source_url == "https://devideosrc.co/movie/tt1396484"
+        assert results[0].metadata == {"imdb_id": "tt1396484"}
+        assert results[0].download_links
+        plug._search_page.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_series_filters_episode_and_keeps_5070(
+        self,
+    ) -> None:
+        plug = _make_plugin()
+        _mock_site("", {})
+        plug._search_page = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt4574334", tmdb_id=None, content_type="series")
+        )
+        try:
+            results = await plug.search(
+                "Stranger Things", category=5070, season=1, episode=2
+            )
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert len(results) == 1
+        assert results[0].category == 5070
+        assert [link["label"] for link in results[0].download_links] == ["1x2 dropload"]
+        assert results[0].source_url == "https://devideosrc.co/serial/tt4574334"
+        plug._search_page.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_infers_movie_without_content_type(self) -> None:
+        plug = _make_plugin()
+        _mock_site("", {})
+        plug._search_page = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt1396484", tmdb_id=None, content_type=None)
+        )
+        try:
+            results = await plug.search("Es")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert len(results) == 1
+        assert results[0].category == 2000
+        assert results[0].source_url == "https://devideosrc.co/movie/tt1396484"
+
+    @respx.mock
+    @pytest.mark.parametrize("mode", ["empty", "error"])
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_empty_or_error_falls_back_to_site(
+        self, mode: str
+    ) -> None:
+        plug = _make_plugin()
+        respx.get("https://devideosrc.co/movie/tt1396484").mock(
+            return_value=(
+                httpx.Response(200, text="<html>no token</html>")
+                if mode == "empty"
+                else httpx.Response(500)
+            )
+        )
+        plug._search_page = AsyncMock(return_value=[])
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt1396484", tmdb_id=None, content_type="movie")
+        )
+        try:
+            results = await plug.search("Es")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert results == []
+        plug._search_page.assert_awaited_once()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_missing_or_invalid_imdb_id_falls_back_without_devideosrc(
+        self,
+    ) -> None:
+        plug = _make_plugin()
+        plug._search_page = AsyncMock(return_value=[])
+
+        for imdb_id in (None, "tt1396484/../../x"):
+            token = search_external_ids.set(
+                ExternalIds(imdb_id=imdb_id, tmdb_id=None, content_type="movie")
+            )
+            try:
+                assert await plug.search("Es") == []
+            finally:
+                search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert plug._search_page.await_count == 2
+        assert not any("devideosrc" in str(c.request.url) for c in respx.calls)
 
     @pytest.mark.asyncio
     async def test_direct_tmdb_lookup_falls_back_to_text_search(self) -> None:

@@ -12,7 +12,9 @@ import httpx
 import pytest
 import respx
 
+from scavengarr.domain.entities.stremio import ExternalIds
 from scavengarr.domain.plugins.base import PluginUnreachableError
+from scavengarr.infrastructure.plugins.constants import search_external_ids
 
 _PLUGIN_PATH = Path(__file__).resolve().parents[3] / "plugins" / "streamkiste.py"
 
@@ -65,7 +67,7 @@ _SEARCH_HTML = """\
 </body></html>
 """
 
-_BASE = "https://streamkiste.onl"
+_BASE = "https://streamkiste.loan"
 
 
 def _player_script(imdb: str) -> str:
@@ -644,6 +646,142 @@ class TestStreamkistePluginSearch:
         assert result.download_links
 
 
+class TestStreamkisteDirectDevideosrc:
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_movie_skips_the_site(self) -> None:
+        plug = _make_plugin()
+        respx.get("https://devideosrc.co/movie/tt0372784").respond(
+            200, text=_TOKEN_PAGE
+        )
+        respx.post(_EMBED_LINKS).mock(side_effect=_embed_links)
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt0372784", tmdb_id=None, content_type="movie")
+        )
+        try:
+            results = await plug.search("Batman Begins")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert [result.title for result in results] == ["Batman Begins"]
+        assert results[0].category == 2000
+        assert results[0].source_url == "https://devideosrc.co/movie/tt0372784"
+        assert results[0].metadata == {"imdb_id": "tt0372784"}
+        assert results[0].download_links
+        plug._verify_domain.assert_not_awaited()
+        plug._search_all_pages.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_series_filters_episode_and_keeps_5070(self) -> None:
+        plug = _make_plugin()
+        respx.get("https://devideosrc.co/serial/tt4574334").respond(
+            200, text=_TOKEN_PAGE
+        )
+        respx.post(_EMBED_LINKS).mock(side_effect=_embed_links)
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt4574334", tmdb_id=None, content_type="series")
+        )
+        try:
+            results = await plug.search(
+                "Stranger Things", category=5070, season=1, episode=2
+            )
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert len(results) == 1
+        assert results[0].category == 5070
+        assert [link["label"] for link in results[0].download_links] == [
+            "1x2 supervideo"
+        ]
+        assert results[0].download_link == "https://supervideo.cc/e/st102"
+        assert results[0].source_url == "https://devideosrc.co/serial/tt4574334"
+        plug._verify_domain.assert_not_awaited()
+        plug._search_all_pages.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_infers_movie_without_content_type(self) -> None:
+        plug = _make_plugin()
+        respx.get("https://devideosrc.co/movie/tt0372784").respond(
+            200, text=_TOKEN_PAGE
+        )
+        respx.post(_EMBED_LINKS).mock(side_effect=_embed_links)
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt0372784", tmdb_id=None, content_type=None)
+        )
+        try:
+            results = await plug.search("Batman Begins")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert len(results) == 1
+        assert results[0].category == 2000
+        assert results[0].source_url == "https://devideosrc.co/movie/tt0372784"
+
+    @respx.mock
+    @pytest.mark.parametrize("mode", ["empty", "error"])
+    @pytest.mark.asyncio
+    async def test_direct_empty_or_error_falls_back_to_site(self, mode: str) -> None:
+        plug = _make_plugin()
+        respx.get("https://devideosrc.co/movie/tt0372784").mock(
+            return_value=(
+                httpx.Response(200, text="<html>no token</html>")
+                if mode == "empty"
+                else httpx.Response(500)
+            )
+        )
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock(return_value=[])
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt0372784", tmdb_id=None, content_type="movie")
+        )
+        try:
+            results = await plug.search("Batman Begins")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert results == []
+        plug._verify_domain.assert_awaited_once()
+        plug._search_all_pages.assert_awaited_once()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_missing_or_invalid_imdb_id_falls_back_without_devideosrc(
+        self,
+    ) -> None:
+        plug = _make_plugin()
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock(return_value=[])
+
+        for imdb_id in (None, "tt0372784/../../x"):
+            token = search_external_ids.set(
+                ExternalIds(imdb_id=imdb_id, tmdb_id=None, content_type="movie")
+            )
+            try:
+                assert await plug.search("Batman Begins") == []
+            finally:
+                search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert plug._search_all_pages.await_count == 2
+        assert not any("devideosrc" in str(c.request.url) for c in respx.calls)
+
+
 class TestStreamkisteCategoryFiltering:
     """Tests for category filtering."""
 
@@ -737,9 +875,7 @@ class TestLooseMatches:
 async def test_a_search_page_that_times_out_is_a_timeout() -> None:
     """A slow site is a timeout in the plugin record, not a search without
     results."""
-    respx.get("https://streamkiste.onl/suche").mock(
-        side_effect=httpx.ReadTimeout("slow")
-    )
+    respx.get(_BASE + "/suche").mock(side_effect=httpx.ReadTimeout("slow"))
     plugin = _make_plugin()
     plugin._client = httpx.AsyncClient()
     plugin._domain_verified = True

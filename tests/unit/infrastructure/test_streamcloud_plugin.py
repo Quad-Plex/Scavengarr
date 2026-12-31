@@ -39,7 +39,7 @@ _clean_title = _mod._clean_title
 _detect_series = _mod._detect_series
 
 
-_BASE = "https://streamcloud.date"
+_BASE = "https://streamcloud.ws"
 
 
 def _make_plugin() -> object:
@@ -512,7 +512,7 @@ class TestStreamcloudPluginSearch:
         plug._search_all_pages = AsyncMock()
 
         token = search_external_ids.set(
-            ExternalIds(imdb_id="tt1396484", tmdb_id=346364, content_type="movie")
+            ExternalIds(imdb_id=None, tmdb_id=346364, content_type="movie")
         )
         try:
             results = await plug.search("Es")
@@ -522,6 +522,137 @@ class TestStreamcloudPluginSearch:
 
         assert [result.title for result in results] == ["Braveheart"]
         plug._search_all_pages.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_movie_skips_the_site(self) -> None:
+        plug = _make_plugin()
+        _mock_site("", {})
+        respx.get("https://devideosrc.co/movie/tt1396484").respond(
+            200, text=_player_html("movie", "tt1396484")
+        )
+        plug._search_all_pages = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt1396484", tmdb_id=None, content_type="movie")
+        )
+        try:
+            results = await plug.search("Es")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert [result.title for result in results] == ["Es"]
+        assert results[0].category == 2000
+        assert results[0].source_url == "https://devideosrc.co/movie/tt1396484"
+        assert results[0].metadata == {"imdb_id": "tt1396484"}
+        assert results[0].download_links
+        plug._search_all_pages.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_series_filters_episode_and_keeps_5070(
+        self,
+    ) -> None:
+        plug = _make_plugin()
+        _mock_site("", {})
+        plug._search_all_pages = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt0398417", tmdb_id=None, content_type="series")
+        )
+        try:
+            results = await plug.search(
+                "The Batman", category=5070, season=1, episode=2
+            )
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert len(results) == 1
+        assert results[0].category == 5070
+        assert [link["label"] for link in results[0].download_links] == [
+            "1x2 supervideo"
+        ]
+        assert results[0].download_link == "https://supervideo.cc/e/76jhsp47ukjk"
+        assert results[0].source_url == "https://devideosrc.co/serial/tt0398417"
+        plug._search_all_pages.assert_not_awaited()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_infers_series_without_content_type(
+        self,
+    ) -> None:
+        plug = _make_plugin()
+        _mock_site("", {})
+        plug._search_all_pages = AsyncMock()
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt0398417", tmdb_id=None, content_type=None)
+        )
+        try:
+            results = await plug.search("The Batman", season=1, episode=2)
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert len(results) == 1
+        assert results[0].category == 5000
+        assert [link["label"] for link in results[0].download_links] == [
+            "1x2 supervideo"
+        ]
+
+    @respx.mock
+    @pytest.mark.parametrize("mode", ["empty", "error"])
+    @pytest.mark.asyncio
+    async def test_direct_devideosrc_empty_or_error_falls_back_to_site(
+        self, mode: str
+    ) -> None:
+        plug = _make_plugin()
+        respx.get("https://devideosrc.co/movie/tt1396484").mock(
+            return_value=(
+                httpx.Response(200, text="<html>no token</html>")
+                if mode == "empty"
+                else httpx.Response(500)
+            )
+        )
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock(return_value=[])
+
+        token = search_external_ids.set(
+            ExternalIds(imdb_id="tt1396484", tmdb_id=None, content_type="movie")
+        )
+        try:
+            results = await plug.search("Es")
+        finally:
+            search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert results == []
+        plug._verify_domain.assert_awaited_once()
+        plug._search_all_pages.assert_awaited_once()
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_missing_or_invalid_imdb_id_falls_back_without_devideosrc(
+        self,
+    ) -> None:
+        plug = _make_plugin()
+        plug._verify_domain = AsyncMock()
+        plug._search_all_pages = AsyncMock(return_value=[])
+
+        for imdb_id in (None, "tt1396484/../../x"):
+            token = search_external_ids.set(
+                ExternalIds(imdb_id=imdb_id, tmdb_id=None, content_type="movie")
+            )
+            try:
+                assert await plug.search("Es") == []
+            finally:
+                search_external_ids.reset(token)
+        await plug.cleanup()
+
+        assert plug._search_all_pages.await_count == 2
+        assert not any("devideosrc" in str(c.request.url) for c in respx.calls)
 
     @pytest.mark.asyncio
     async def test_direct_tmdb_lookup_falls_back_to_text_search(self) -> None:
@@ -805,6 +936,7 @@ class TestStreamcloudDomainFallback:
         ok_resp.url = httpx.URL("https://streamcloud.download/")
         mock_client.head = AsyncMock(
             side_effect=[
+                httpx.ConnectError("streamcloud.ws down"),
                 httpx.ConnectError("streamcloud.date down"),
                 ok_resp,
             ]
@@ -817,7 +949,11 @@ class TestStreamcloudDomainFallback:
         assert plug._domain_verified is True
         # streamcloud.my is a gambling site now (2026-10-01): never a fallback
         tried = [str(c.args[0]) for c in mock_client.head.await_args_list]
-        assert "streamcloud.download" in tried[1]
+        assert tried == [
+            "https://streamcloud.ws/",
+            "https://streamcloud.date/",
+            "https://streamcloud.download/",
+        ]
 
     @pytest.mark.asyncio
     async def test_no_domain_reachable(self) -> None:
@@ -831,7 +967,7 @@ class TestStreamcloudDomainFallback:
         with pytest.raises(PluginUnreachableError):
             await plug._verify_domain()
 
-        assert plug.base_url == "https://streamcloud.date"
+        assert plug.base_url == "https://streamcloud.ws"
         assert plug._domain_verified is False
 
     @pytest.mark.asyncio
